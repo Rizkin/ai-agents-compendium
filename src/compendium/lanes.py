@@ -450,7 +450,7 @@ STATUS_FILE = "_status.md"
 OPPOSITE_TIER = {2: 3, 3: 2}
 USAGE_LIMIT_RE = re.compile(r"usage limit", re.IGNORECASE)
 _RECORD_RE = re.compile(r"(?m)^record: \d+$")
-TASK_ID_RE = re.compile(r"^[A-Za-z]+-\d+")
+TASK_ID_RE = re.compile(r"^[A-Za-z]+-\d+[a-z]?(?=-|$)")
 RESET_TIME_RE = re.compile(r"resets?\s+(?:at\s+)?(\d{1,2}):(\d{2})", re.IGNORECASE)
 ENV_ALLOWLIST = ("PATH", "HOME", "TERM", "LANG", "USER", "COMPENDIUM_DATA")
 GIT_IDENTITY_VARS = (
