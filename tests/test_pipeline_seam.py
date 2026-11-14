@@ -82,6 +82,7 @@ def make_pool_config(
     max_concurrency=2,
     token_rate=100.0,
     burst=100,
+    opus_max_concurrency=None,
 ):
     text = (
         POOL_CONFIG.replace("ROUTES", json.dumps(list(worker_routes)))
@@ -89,6 +90,8 @@ def make_pool_config(
         .replace("TOKENRATE", str(token_rate))
         .replace("BURST", str(burst))
     )
+    if opus_max_concurrency is not None:
+        text += f"\n[route.opus]\nmax_concurrency = {opus_max_concurrency}\n"
     path = tmp_path / "pool.toml"
     path.write_text(text)
     return path
@@ -536,6 +539,81 @@ def test_crash_in_escalated_state_is_resumed(tmp_path, monkeypatch):
     assert run_pipeline(store, tmp_path, ("haiku", "glm"), runner) == 0
     assert store.counts("s1")["done"] == 1
     assert store.state(key) == "done"
+
+
+class EscalationProbeRunner(FakeRouteRunner):
+    """Detects overlapping opus calls in real time; the first opus caller
+    holds the door open so a second unserialised caller must walk in."""
+
+    def __init__(self, clock, **kwargs):
+        super().__init__(clock, **kwargs)
+        self._lock = threading.Lock()
+        self._concurrent = 0
+        self.max_concurrent = 0
+        self._second_inside = threading.Event()
+
+    def run(self, cmd, cwd, env=None, timeout=None, stdin_text=None):
+        if "--opus" in cmd:
+            with self._lock:
+                self._concurrent += 1
+                am_first = self._concurrent == 1
+                self.max_concurrent = max(self.max_concurrent, self._concurrent)
+                if self._concurrent >= 2:
+                    self._second_inside.set()
+            if am_first:
+                self._second_inside.wait(timeout=2.0)
+            time.sleep(0.05)
+            with self._lock:
+                self._concurrent -= 1
+        return super().run(cmd, cwd, env, timeout, stdin_text)
+
+
+def test_escalation_calls_respect_the_route_concurrency_cap(tmp_path, monkeypatch):
+    monkeypatch.setenv("COMPENDIUM_DATA", str(tmp_path / "data"))
+    store = make_store(tmp_path)
+    for n in range(2):
+        store.enqueue(stage="s1", job_type="synth", prompt_version="v1",
+                      prompt=f"@INVALID@ @OPUS_ACCEPT@ synthetic job {n}",
+                      inputs={"n": n})
+    runner = EscalationProbeRunner(FakeClock(), bad_routes=("haiku", "glm"))
+    routes = make_routes(tmp_path, worker_names=("haiku", "glm"))
+    pool_cfg = make_pool_config(
+        tmp_path, worker_routes=("haiku", "glm"), opus_max_concurrency=1
+    )
+    from compendium.pipeline.cli import main
+
+    assert main(["run", "--stage", "s1", "--routes", str(routes),
+                 "--pool-config", str(pool_cfg)],
+                clock=FakeClock(), route_runner=runner) == 0
+    assert store.counts("s1")["done"] == 2
+    assert len([c for c in runner.calls if c["route"] == "opus"]) == 2
+    assert runner.max_concurrent == 1, (
+        f"opus calls overlapped: max_concurrent={runner.max_concurrent}"
+    )
+
+
+def test_escalation_calls_respect_the_route_pause(tmp_path, monkeypatch):
+    monkeypatch.setenv("COMPENDIUM_DATA", str(tmp_path / "data"))
+    clock = FakeClock()
+    store = make_store(tmp_path)
+    key = store.enqueue(stage="s1", job_type="synth", prompt_version="v1",
+                        prompt="@INVALID@ @OPUS_ACCEPT@ synthetic job",
+                        inputs={"n": 1})
+    from compendium.pipeline.pool import Pool, load_pool_config
+    from compendium.pipeline.runner import Runner
+    from compendium.routes import load_routes
+
+    routes_path = make_routes(tmp_path, worker_names=("haiku", "glm"))
+    pool_cfg = load_pool_config(make_pool_config(tmp_path, worker_routes=("haiku", "glm")))
+    pool = Pool(load_routes(routes_path), pool_cfg, FakeRouteRunner(clock), clock,
+                store=store)
+    pool.states["opus"].pause(clock.now() + 10_000.0)
+    runner = Runner(store, pool, clock, "s1", status_path=None)
+    runner.run()
+    assert store.state(key) == "unresolved"
+    assert "paused" in store.errors(key)
+    opus_calls = [c for c in pool.runner.calls if c["route"] == "opus"]
+    assert opus_calls == []
 
 
 class BlockingRouteRunner:
