@@ -27,6 +27,9 @@ dev = [
     { name = "pytest" },
     { name = "ruff" },
 ]
+local = [
+    { name = "playwright" },
+]
 
 [package.metadata]
 requires-dist = [
@@ -41,6 +44,7 @@ dev = [
     { name = "pytest", specifier = ">=8" },
     { name = "ruff", specifier = ">=0.8" },
 ]
+local = [{ name = "playwright", specifier = ">=1.48" }]
 
 [[package]]
 name = "flatbuffers"

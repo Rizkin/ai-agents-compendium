@@ -307,7 +307,7 @@ class LaneDriver:
                 return
         if result.returncode == 0 and not result.timed_out:
             if fresh.status == "todo":
-                self.stalled[task.id] = f"{task.id}: exited without status change"
+                self._exit_before_start(task, fresh, result)
             elif fresh.status == "doing":
                 self._exit_safety_net(task, fresh, result)
             return
@@ -315,24 +315,41 @@ class LaneDriver:
         session_log = (result.stdout + "\n" + result.stderr).strip()[-4000:]
         self._escalate(task, issue, f"Session log (tail):\n{session_log}", lane_rc=result.returncode)
 
+    def _exit_before_start(self, task: Task, fresh: Task, result: RunResult) -> None:
+        """rc 0 with the note still todo: the lane never began the Task.
+
+        Counts against the same lane_relaunches budget as a mid-Task exit. The ready loop
+        relaunches a todo note on its own, so nothing is queued here."""
+        if self.builder_alive(fresh):
+            self.stalled[task.id] = f"{task.id}: exited without status change"
+            return
+        if fresh.relaunches >= MAX_LANE_RELAUNCHES:
+            self._hard_block_lane_exit(task, fresh, result, "before the Task starts")
+            return
+        _update_note(fresh, fresh.status, relaunches=fresh.relaunches + 1)
+
+    def _hard_block_lane_exit(
+        self, task: Task, fresh: Task, result: RunResult, when: str
+    ) -> None:
+        issue = f"lane keeps exiting {when}"
+        _update_note(
+            fresh, "blocked", needs_user=True, blocked_reason=f"HARD: {issue}"
+        )
+        self._write_escalation(
+            task,
+            issue,
+            None,
+            f"{task.id} blocked as hard error",
+            lane_rc=result.returncode,
+            hard=True,
+            reason=f"{issue} after {MAX_LANE_RELAUNCHES} relaunches",
+        )
+
     def _exit_safety_net(self, task: Task, fresh: Task, result: RunResult) -> None:
         if self.builder_alive(fresh):
             return
         if fresh.relaunches >= MAX_LANE_RELAUNCHES:
-            _update_note(
-                fresh,
-                "blocked",
-                needs_user=True,
-                blocked_reason="HARD: lane keeps exiting mid-Task",
-            )
-            self._write_escalation(
-                task,
-                "lane keeps exiting mid-Task",
-                None,
-                f"{task.id} blocked as hard error",
-                lane_rc=result.returncode,
-                hard=True,
-            )
+            self._hard_block_lane_exit(task, fresh, result, "mid-Task")
             return
         _update_note(fresh, fresh.status, relaunches=fresh.relaunches + 1)
         self.pending_relaunches.append(fresh)
@@ -416,12 +433,16 @@ class LaneDriver:
         reply: RunResult | None = None,
         lane_rc: int | None = None,
         hard: bool = False,
+        reason: str | None = None,
     ) -> None:
         escalations = self.vault_dir / "escalations"
         escalations.mkdir(parents=True, exist_ok=True)
         rc_part = f" (lane rc={lane_rc})" if lane_rc is not None else ""
         lines = [f"issue: {task.id} {issue}{rc_part}"]
-        if reply is None:
+        if reply is None and reason is not None:
+            lines.append("decision: none (Opus not called)")
+            lines.append(f"reason: {reason}")
+        elif reply is None:
             lines.append("decision: budget spent (Opus not called)")
             lines.append("reason: one Opus decision already used")
         else:

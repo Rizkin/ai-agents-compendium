@@ -1,0 +1,4 @@
+{
+  "/redirect-start": "/hop-one",
+  "/hop-one": "/redirect-target.html"
+}
