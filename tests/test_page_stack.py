@@ -4,6 +4,7 @@ import pymupdf
 import pypdfium2 as pdfium
 import pytest
 
+import compendium.page_stack as page_stack
 from compendium.page_stack import (
     FALLBACK_FILL,
     FALLBACK_TEXT,
@@ -38,14 +39,54 @@ def field_crop(image):
     return image.crop((left, top, right, bottom))
 
 
-def test_mono_font_falls_back_to_dejavu(monkeypatch):
-    from compendium.page_stack import DEJAVU_MONO_FONT_PATH, select_mono_font_path
-
-    monkeypatch.setattr(
-        "compendium.page_stack.JETBRAINS_FONT_PATH",
-        Path("/nonexistent/JetBrainsMono-Regular.ttf"),
+def test_resolve_font_falls_back_to_dejavu():
+    candidates = (
+        (Path("/nonexistent/JetBrainsMono-Regular.ttf"), "JetBrains Mono"),
+        (Path("/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf"), "DejaVu Sans Mono"),
     )
-    assert select_mono_font_path() == DEJAVU_MONO_FONT_PATH
+    assert page_stack.resolve_font(candidates) == (candidates[1][0], candidates[1][1])
+
+
+def test_resolve_font_raises_when_no_candidate_exists():
+    missing = ((Path("/nonexistent/nowhere.ttf"), "Missing"),)
+    with pytest.raises(page_stack.FontNotFoundError):
+        page_stack.resolve_font(missing)
+
+
+def test_main_raises_before_writing_pdf_when_no_font_exists(tmp_path, monkeypatch):
+    missing = ((Path("/nonexistent/nowhere.ttf"), "Missing"),)
+    monkeypatch.setattr(page_stack, "HEADING_FONT_CANDIDATES", missing)
+    monkeypatch.setattr(page_stack, "MONO_FONT_CANDIDATES", missing)
+    out = tmp_path / "sample.pdf"
+    with pytest.raises(page_stack.FontNotFoundError):
+        main([str(out)])
+    assert not out.exists()
+
+
+@pytest.mark.local
+def test_sample_pdf_falls_back_to_dejavu_when_preferred_fonts_missing(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        page_stack,
+        "HEADING_FONT_CANDIDATES",
+        (
+            (Path("/nonexistent/Inter-Regular.otf"), "Inter"),
+            (Path("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"), "DejaVu Sans"),
+        ),
+    )
+    monkeypatch.setattr(
+        page_stack,
+        "MONO_FONT_CANDIDATES",
+        (
+            (Path("/nonexistent/JetBrainsMono-Regular.ttf"), "JetBrains Mono"),
+            (Path("/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf"), "DejaVu Sans Mono"),
+        ),
+    )
+    out = tmp_path / "sample.pdf"
+    assert main([str(out)]) == 0
+    doc = pymupdf.open(out)
+    names = [info[3] for info in doc[0].get_fonts()]
+    assert any("DejaVu" in name for name in names), names
+    doc.close()
 
 
 @pytest.mark.local

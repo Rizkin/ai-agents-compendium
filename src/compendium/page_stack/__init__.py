@@ -16,15 +16,15 @@ BORDER_INSET = 6
 FALLBACK_FILL = (0.93, 0.94, 0.95)
 FALLBACK_TEXT = (0.08, 0.10, 0.16)
 
-INTER_FONT_PATH = Path("/usr/share/fonts/opentype/inter/Inter-Regular.otf")
-JETBRAINS_FONT_PATH = Path("/usr/share/fonts/truetype/jetbrains-mono/JetBrainsMono-Regular.ttf")
-DEJAVU_MONO_FONT_PATH = Path("/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf")
-
 FONT_FORMATS = {".ttf": ("font/ttf", "truetype"), ".otf": ("font/otf", "opentype")}
-FONT_FAMILIES = {
-    JETBRAINS_FONT_PATH: "JetBrains Mono",
-    DEJAVU_MONO_FONT_PATH: "DejaVu Sans Mono",
-}
+HEADING_FONT_CANDIDATES = (
+    (Path("/usr/share/fonts/opentype/inter/Inter-Regular.otf"), "Inter"),
+    (Path("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"), "DejaVu Sans"),
+)
+MONO_FONT_CANDIDATES = (
+    (Path("/usr/share/fonts/truetype/jetbrains-mono/JetBrainsMono-Regular.ttf"), "JetBrains Mono"),
+    (Path("/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf"), "DejaVu Sans Mono"),
+)
 HEADING_RECT = pymupdf.Rect(54, 52, 560, 118)
 HEADING_TEXT = "page-stack probe\nlane=C-02 stack=chromium+pymupdf+pdfium"
 HEADING_COLOR = (0.91, 0.93, 0.96)
@@ -41,14 +41,22 @@ digraph probe {
 """
 
 
-def select_mono_font_path() -> Path:
-    return JETBRAINS_FONT_PATH if JETBRAINS_FONT_PATH.exists() else DEJAVU_MONO_FONT_PATH
+class FontNotFoundError(RuntimeError):
+    pass
 
 
-def _font_face(path: Path) -> str:
+def resolve_font(candidates: tuple[tuple[Path, str], ...]) -> tuple[Path, str]:
+    for path, family in candidates:
+        if path.exists():
+            return path, family
+    listing = ", ".join(str(path) for path, _ in candidates)
+    raise FontNotFoundError(f"no usable font found in candidate paths: {listing}")
+
+
+def _font_face(font: tuple[Path, str]) -> str:
+    path, family = font
     mime, fmt = FONT_FORMATS[path.suffix]
     data = base64.b64encode(path.read_bytes()).decode("ascii")
-    family = FONT_FAMILIES[path]
     return f"@font-face {{ font-family: '{family}'; src: url(data:{mime};base64,{data}) format('{fmt}'); }}"
 
 
@@ -59,14 +67,12 @@ def diagram_svg() -> str:
     return result.stdout
 
 
-def build_sample_html() -> str:
-    mono_path = select_mono_font_path()
-    mono_family = FONT_FAMILIES[mono_path]
+def build_sample_html(mono_font: tuple[Path, str]) -> str:
     css = f"""
 @page {{ size: letter; margin: 0; }}
 html, body {{ margin: 0; background: #0B1020; }}
-body {{ color: #E8ECF4; font-family: '{mono_family}', monospace; padding: 54pt; }}
-{_font_face(mono_path)}
+body {{ color: #E8ECF4; font-family: '{mono_font[1]}', monospace; padding: 54pt; }}
+{_font_face(mono_font)}
 figure {{ margin: 24pt 0; }}
 svg {{ background: transparent; }}
 """
@@ -82,14 +88,14 @@ svg {{ background: transparent; }}
 """
 
 
-def stamp_inter_text(pdf_path: Path) -> None:
+def stamp_inter_text(pdf_path: Path, heading_font: tuple[Path, str]) -> None:
     # Chromium turns CFF/OTF fonts into unnamed Type3 on print, so Inter goes
     # in via PyMuPDF, which embeds it as a named Type0 font.
     doc = pymupdf.open(pdf_path)
     page = doc[0]
-    page.insert_font(fontname="Inter", fontfile=str(INTER_FONT_PATH))
+    page.insert_font(fontname="heading", fontfile=str(heading_font[0]))
     page.insert_textbox(
-        HEADING_RECT, HEADING_TEXT, fontname="Inter", fontsize=18, color=HEADING_COLOR
+        HEADING_RECT, HEADING_TEXT, fontname="heading", fontsize=18, color=HEADING_COLOR
     )
     doc.save(pdf_path, incremental=True, encryption=pymupdf.PDF_ENCRYPT_KEEP)
     doc.close()
@@ -196,8 +202,10 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="page-stack")
     parser.add_argument("out", type=Path, help="path of the sample PDF to write")
     args = parser.parse_args(argv)
-    render_html_to_pdf(build_sample_html(), args.out)
-    stamp_inter_text(args.out)
+    heading_font = resolve_font(HEADING_FONT_CANDIDATES)
+    mono_font = resolve_font(MONO_FONT_CANDIDATES)
+    render_html_to_pdf(build_sample_html(mono_font), args.out)
+    stamp_inter_text(args.out, heading_font)
     add_text_widget(args.out)
     return 0
 
