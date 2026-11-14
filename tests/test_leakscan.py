@@ -98,6 +98,23 @@ def test_missing_denylist_still_applies_path_and_secret_rules(repo, monkeypatch,
     assert main(["check", "--base", git(repo, "rev-parse", "HEAD~1"), "--head", head]) == 1
 
 
+def test_hook_scans_every_pushed_ref(repo, monkeypatch):
+    import sys
+    from io import StringIO
+
+    base = git(repo, "rev-parse", "HEAD")
+    clean = commit_file(repo, "clean.txt", "fine\n")
+    git(repo, "checkout", "-q", "-b", "feat")
+    key = "sk-" + "ant-probably-real-key-" + "0123456789abcdef"
+    secret = commit_file(repo, "ci.env", "ANTHROPIC_" + "API_KEY=" + key + "\n")
+    payload = (
+        f"{base} {clean} refs/heads/main {base}\n"
+        f"{base} {secret} refs/heads/feat {base}\n"
+    )
+    monkeypatch.setattr(sys, "stdin", StringIO(payload))
+    assert main(["hook", "--repo", str(repo)]) == 1
+
+
 def test_install_writes_executable_pre_push_hook(repo):
     assert main(["install", "--repo", str(repo)]) == 0
     hook = repo / ".git" / "hooks" / "pre-push"

@@ -171,6 +171,7 @@ def cmd_check(repo: Path, base: str, head: str) -> int:
 
 
 def cmd_hook(repo: Path) -> int:
+    status = 0
     for line in sys.stdin:
         parts = line.split()
         if len(parts) < 4:
@@ -178,8 +179,9 @@ def cmd_hook(repo: Path) -> int:
         _local_ref, local_sha, _remote_ref, remote_sha = parts[:4]
         if set(local_sha) == {"0"}:
             continue
-        return cmd_check(repo, _resolve_base(repo, remote_sha, local_sha), local_sha)
-    return 0
+        if cmd_check(repo, _resolve_base(repo, remote_sha, local_sha), local_sha):
+            status = 1
+    return status
 
 
 def cmd_install(repo: Path) -> int:
