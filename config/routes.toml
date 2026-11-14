@@ -33,10 +33,10 @@ notes = "prompt-as-arg assumed; stdin flag UNVERIFIED"
 
 [command-code]
 name = "command-code"
-argv = ["bwrap", "--ro-bind", "/", "/", "--", "command-code", "--scope", "forge", "-p"]
+argv = ["bwrap", "--ro-bind", "/", "/", "--", "cmd", "-p"]
 model = "default"
-stdin_prompt = true
-tools_off = false
+stdin_prompt = false
+tools_off = true
 single_turn = true
 auth_mode = "claude-plan"
 env_allow = []
@@ -44,7 +44,7 @@ sandbox = "bubblewrap"
 quota_pattern = "usage limit"
 reset_pattern = 'resets?\s+(?:at\s+)?(\d{1,2}:\d{2})'
 available = true
-notes = "bubblewrap flags UNVERIFIED; route unavailable if bwrap missing"
+notes = "VERIFIED vs forge bin/build: CLI binary is cmd, print mode -p, prompt is the CLI's positional argument (--scope is a bin/build wrapper flag, not a CLI flag); tools withheld by default, no --tools-all; bwrap wrapper kept; --yolo/-m/JSON output flags deliberately not sent for the single-turn probe"
 
 [astra]
 name = "astra"
