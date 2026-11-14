@@ -5,6 +5,7 @@ import itertools
 import json
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -535,6 +536,120 @@ def test_crash_in_escalated_state_is_resumed(tmp_path, monkeypatch):
     assert run_pipeline(store, tmp_path, ("haiku", "glm"), runner) == 0
     assert store.counts("s1")["done"] == 1
     assert store.state(key) == "done"
+
+
+class BlockingRouteRunner:
+    """Route boundary that answers only when the test releases it."""
+
+    def __init__(self, clock, release):
+        self.clock = clock
+        self.release = release
+        self.calls = []
+
+    def run(self, cmd, cwd, env=None, timeout=None, stdin_text=None):
+        route = "opus" if "--opus" in cmd else ("glm" if "--glm" in cmd else "haiku")
+        self.calls.append({"route": route, "prompt": stdin_text})
+        self.release.wait(timeout=30)
+        return RunResult(
+            returncode=0,
+            stdout=json.dumps({"answer": "ok", "prompt_chars": len(stdin_text or "")}),
+        )
+
+
+def test_second_runner_does_not_requeue_a_live_runners_job(tmp_path, monkeypatch):
+    monkeypatch.setenv("COMPENDIUM_DATA", str(tmp_path / "data"))
+    clock = FakeClock()
+    routes = make_routes(tmp_path, worker_names=("haiku", "glm"))
+    pool_cfg = make_pool_config(tmp_path, worker_routes=("haiku", "glm"))
+    store = make_store(tmp_path)
+    live_key = store.enqueue(stage="s1", job_type="synth", prompt_version="v1",
+                             prompt="@OK@ live runner job", inputs={"n": 1})
+    other_key = store.enqueue(stage="s1", job_type="synth", prompt_version="v1",
+                              prompt="@OK@ other job", inputs={"n": 2})
+    from compendium.pipeline.cli import main
+
+    argv = ["run", "--stage", "s1", "--routes", str(routes),
+            "--pool-config", str(pool_cfg)]
+    release = threading.Event()
+    runner_a = BlockingRouteRunner(clock, release)
+    thread_a = threading.Thread(
+        target=main, args=(argv, clock, runner_a), daemon=True
+    )
+    thread_a.start()
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        if store.state(live_key) == "running":
+            break
+        time.sleep(0.02)
+    assert store.state(live_key) == "running"
+
+    runner_b = BlockingRouteRunner(clock, threading.Event())
+    exit_code = main(argv, clock=clock, route_runner=runner_b)
+    assert exit_code == 0
+
+    assert store.state(live_key) == "running", (
+        "a second runner must not requeue a live runner's claimed job"
+    )
+    assert runner_b.calls[0]["prompt"] == "@OK@ other job"
+    release.set()
+    thread_a.join(timeout=30)
+    assert not thread_a.is_alive()
+    assert store.counts("s1")["done"] == 2
+    done_routes = {runner_a.calls[0]["prompt"], runner_b.calls[0]["prompt"]}
+    assert done_routes == {"@OK@ live runner job", "@OK@ other job"}
+
+
+def test_recovery_is_scoped_to_the_started_stage(tmp_path, monkeypatch):
+    monkeypatch.setenv("COMPENDIUM_DATA", str(tmp_path / "data"))
+    clock = FakeClock()
+    store = make_store(tmp_path)
+    s1_key = store.enqueue(stage="s1", job_type="synth", prompt_version="v1",
+                           prompt="@OK@ s1 job", inputs={"n": 1})
+    s2_key = store.enqueue(stage="s2", job_type="synth", prompt_version="v1",
+                           prompt="@OK@ s2 job", inputs={"n": 1})
+    for key in (s1_key, s2_key):
+        store._conn.execute(
+            "UPDATE jobs SET state = 'running', owner = 'dead-run' WHERE key = ?",
+            (key,),
+        )
+    store._conn.commit()
+    store.register_run("dead-run", "s1")
+    store.heartbeat_run("dead-run")
+    store._conn.execute(
+        "UPDATE runs SET heartbeat = ? WHERE run_id = 'dead-run'",
+        (clock.now() - 10_000.0,),
+    )
+    store._conn.commit()
+
+    assert store.recover_unfinished("s2") == 1
+    assert store.state(s2_key) == "queued"
+    assert store.state(s1_key) == "running"
+
+
+def test_recovery_requeues_dead_run_rows_and_keeps_live_ones(tmp_path, monkeypatch):
+    monkeypatch.setenv("COMPENDIUM_DATA", str(tmp_path / "data"))
+    clock = FakeClock()
+    store = make_store(tmp_path)
+    dead_key = store.enqueue(stage="s1", job_type="synth", prompt_version="v1",
+                             prompt="@OK@ dead runner job", inputs={"n": 1})
+    live_key = store.enqueue(stage="s1", job_type="synth", prompt_version="v1",
+                             prompt="@OK@ live runner job", inputs={"n": 2})
+    store.register_run("dead", "s1")
+    store.register_run("live", "s1")
+    store.claim_next("s1", owner="dead")
+    store.claim_next("s1", owner="live")
+    assert store.state(dead_key) == "running"
+    assert store.state(live_key) == "running"
+    store.heartbeat_run("live")
+    store._conn.execute(
+        "UPDATE runs SET heartbeat = ? WHERE run_id = 'dead'",
+        (clock.now() - 10_000.0,),
+    )
+    store._conn.commit()
+
+    assert store.recover_unfinished("s1") == 1
+    assert store.state(dead_key) == "queued"
+    assert store.state(live_key) == "running"
 
 
 def test_killed_run_resumes_without_loss_or_double_run(tmp_path, monkeypatch):
