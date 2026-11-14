@@ -25,11 +25,14 @@ class FakeFetcher:
         return self.pages[url]
 
 
-def page(url, body="", status=200, chain=None, content_type="text/html"):
+def page(url, body="", status=200, chain=None, content_type="text/html", location=None):
+    headers = {"content-type": content_type}
+    if location:
+        headers["location"] = location
     return FetchedPage(
         url=url,
         status=status,
-        headers={"content-type": content_type},
+        headers=headers,
         body=body,
         chain=(url,) if chain is None else chain,
     )
@@ -191,7 +194,7 @@ def test_crawl_seed_counts_scope_robots_login_js_duplicates_and_redirects():
     fetcher = FakeFetcher(base_site())
     report = crawl_seed("W99", "http://example.invalid/", fetcher, rate_s=0)
     counts = report.counts
-    assert counts["in_scope"] == 7
+    assert counts["in_scope"] == 9
     assert counts["fetched"] == 6
     assert counts["disallowed"] == 1
     assert counts["login_only"] == 1
@@ -223,6 +226,230 @@ def test_crawl_seed_sleeps_between_requests_at_fixed_rate():
         sleep=sleeps.append,
     )
     assert sleeps == [0.5] * (len(fetcher.calls) - 1)
+
+
+def test_robots_same_agent_groups_are_merged():
+    text = (
+        "User-agent: compendium-recon\nDisallow: /one\n\n"
+        "User-agent: compendium-recon\nDisallow: /two\n\n"
+        "User-agent: *\nDisallow: /\n"
+    )
+    rules = parse_robots(text, user_agent="compendium-recon/0.1")
+    assert not rules.allowed("/one/x.html")
+    assert not rules.allowed("/two/x.html")
+    assert rules.allowed("/three/x.html")
+
+
+def test_crawl_seed_matches_robots_against_path_and_query():
+    origin = "http://example.invalid"
+    fetcher = FakeFetcher(
+        {
+            origin + "/robots.txt": page(
+                origin + "/robots.txt",
+                "User-agent: *\nDisallow: /blocked?x=1\n",
+                content_type="text/plain",
+            ),
+            origin + "/": page(
+                origin + "/", "<a href='/blocked?x=1'>blocked</a>"
+            ),
+            origin + "/blocked?x=1": page(origin + "/blocked?x=1", "<p>blocked</p>"),
+        }
+    )
+    report = crawl_seed("W99", origin + "/", fetcher, rate_s=0)
+    assert origin + "/blocked?x=1" not in fetcher.calls
+    assert report.counts["disallowed"] == 1
+
+
+def test_crawl_seed_skips_default_sitemap_disallowed_by_robots():
+    origin = "http://example.invalid"
+    fetcher = FakeFetcher(
+        {
+            origin + "/robots.txt": page(
+                origin + "/robots.txt",
+                "User-agent: *\nDisallow: /sitemap.xml\n",
+                content_type="text/plain",
+            ),
+            origin + "/sitemap.xml": page(origin + "/sitemap.xml", "<urlset/>"),
+            origin + "/": page(origin + "/", "<p>index</p>"),
+        }
+    )
+    crawl_seed("W99", origin + "/", fetcher, rate_s=0)
+    assert origin + "/sitemap.xml" not in fetcher.calls
+
+
+def test_collect_sitemap_urls_checks_child_sitemaps_against_robots():
+    origin = "https://example.invalid"
+    robots = parse_robots("User-agent: *\nDisallow: /secret.xml\n")
+    fetcher = FakeFetcher(
+        {
+            origin + "/root.xml": page(
+                origin + "/root.xml",
+                "<sitemapindex><sitemap><loc>/secret.xml</loc></sitemap></sitemapindex>",
+                content_type="application/xml",
+            ),
+            origin + "/secret.xml": page(
+                origin + "/secret.xml",
+                "<urlset><url><loc>/a.html</loc></url></urlset>",
+                content_type="application/xml",
+            ),
+        }
+    )
+    scan = collect_sitemap_urls([origin + "/root.xml"], fetcher, robots=robots)
+    assert origin + "/secret.xml" not in fetcher.calls
+    assert scan.urls == ()
+
+
+def test_collect_sitemap_urls_counts_malformed_and_html_200_as_errors():
+    origin = "https://example.invalid"
+    fetcher = FakeFetcher(
+        {
+            origin + "/bad.xml": page(
+                origin + "/bad.xml", "<urlset><url>", content_type="application/xml"
+            ),
+            origin + "/html.xml": page(
+                origin + "/html.xml",
+                "<html><body>error</body></html>",
+                content_type="text/html",
+            ),
+        }
+    )
+    scan = collect_sitemap_urls(
+        [origin + "/bad.xml", origin + "/html.xml"], fetcher
+    )
+    assert scan.errors == 2
+    assert scan.urls == ()
+
+
+def test_crawl_seed_checks_each_redirect_hop_against_scope():
+    origin = "http://example.invalid"
+    fetcher = FakeFetcher(
+        {
+            origin + "/robots.txt": page(
+                origin + "/robots.txt",
+                "User-agent: *\nDisallow:\n",
+                content_type="text/plain",
+            ),
+            origin + "/start": page(
+                origin + "/start", status=302, location="https://other.invalid/x"
+            ),
+        }
+    )
+    report = crawl_seed("W99", origin + "/start", fetcher, rate_s=0)
+    assert "https://other.invalid/x" not in fetcher.calls
+    assert report.counts["out_of_scope"] == 1
+
+
+def test_crawl_seed_checks_each_redirect_hop_against_robots():
+    origin = "http://example.invalid"
+    fetcher = FakeFetcher(
+        {
+            origin + "/robots.txt": page(
+                origin + "/robots.txt",
+                "User-agent: *\nDisallow: /private/\n",
+                content_type="text/plain",
+            ),
+            origin + "/start": page(
+                origin + "/start", status=302, location="/private/secret.html"
+            ),
+            origin + "/private/secret.html": page(
+                origin + "/private/secret.html", "<p>secret</p>"
+            ),
+        }
+    )
+    report = crawl_seed("W99", origin + "/start", fetcher, rate_s=0)
+    assert origin + "/private/secret.html" not in fetcher.calls
+    assert report.counts["disallowed"] == 1
+
+
+def test_crawl_seed_rate_limits_each_redirect_hop():
+    origin = "http://example.invalid"
+    fetcher = FakeFetcher(
+        {
+            origin + "/robots.txt": page(
+                origin + "/robots.txt",
+                "User-agent: *\nDisallow:\n",
+                content_type="text/plain",
+            ),
+            origin + "/start": page(
+                origin + "/start", status=302, location="/mid"
+            ),
+            origin + "/mid": page(origin + "/mid", status=302, location="/final"),
+            origin + "/final": page(origin + "/final", "<p>final</p>"),
+        }
+    )
+    sleeps = []
+    crawl_seed(
+        "W99", origin + "/start", fetcher, rate_s=0.5, sleep=sleeps.append
+    )
+    assert origin + "/mid" in fetcher.calls
+    assert origin + "/final" in fetcher.calls
+    assert sleeps == [0.5] * (len(fetcher.calls) - 1)
+
+
+def test_crawl_seed_marks_redirect_targets_seen_so_duplicates_are_counted():
+    origin = "http://example.invalid"
+    fetcher = FakeFetcher(
+        {
+            origin + "/robots.txt": page(
+                origin + "/robots.txt",
+                "User-agent: *\nDisallow:\n",
+                content_type="text/plain",
+            ),
+            origin + "/": page(
+                origin + "/",
+                "<a href='/start'>start</a><a href='/later'>later</a>",
+            ),
+            origin + "/start": page(
+                origin + "/start", status=302, location="/target.html"
+            ),
+            origin + "/target.html": page(origin + "/target.html", "<p>target</p>"),
+            origin + "/later": page(
+                origin + "/later", "<a href='/target.html'>target</a>"
+            ),
+        }
+    )
+    report = crawl_seed("W99", origin + "/", fetcher, rate_s=0)
+    assert fetcher.calls.count(origin + "/target.html") == 1
+    assert report.counts["duplicates"] == 1
+
+
+def test_crawl_seed_extracts_links_from_rendered_dom():
+    origin = "http://example.invalid"
+    static_fetcher = FakeFetcher(
+        {
+            origin + "/robots.txt": page(
+                origin + "/robots.txt",
+                "User-agent: *\nDisallow:\n",
+                content_type="text/plain",
+            ),
+            origin + "/": page(
+                origin + "/",
+                "<div id='app'></div><script>render()</script>",
+            ),
+            origin + "/rendered.html": page(
+                origin + "/rendered.html", "<p>rendered page</p>"
+            ),
+        }
+    )
+    render_fetcher = FakeFetcher(
+        {
+            origin + "/": page(
+                origin + "/",
+                "<div id='app'><a href='/rendered.html'>rendered</a></div>",
+            ),
+            origin + "/rendered.html": page(
+                origin + "/rendered.html", "<p>rendered page</p>"
+            ),
+        }
+    )
+    crawl_seed(
+        "W99",
+        origin + "/",
+        static_fetcher,
+        rate_s=0,
+        render_fetcher=render_fetcher,
+    )
+    assert origin + "/rendered.html" in static_fetcher.calls
 
 
 @pytest.mark.parametrize("status", [401, 403])

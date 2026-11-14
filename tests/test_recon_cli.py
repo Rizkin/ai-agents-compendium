@@ -43,7 +43,7 @@ def test_recon_cli_against_synthetic_fixture_site(tmp_path, data_root):
     seed = report["seeds"][0]
     assert seed["id"] == "W99"
     counts = seed["counts"]
-    assert counts["in_scope"] == 7
+    assert counts["in_scope"] == 9
     assert counts["fetched"] == 6
     assert counts["disallowed"] == 1
     assert counts["login_only"] == 1
@@ -60,7 +60,7 @@ def test_recon_cli_against_synthetic_fixture_site(tmp_path, data_root):
     assert urlparse(redirect["from"]).path == "/redirect-start"
     assert urlparse(redirect["to"]).path == "/redirect-target.html"
 
-    assert "in_scope=7" in proc.stdout
+    assert "in_scope=9" in proc.stdout
     assert "fetched=6" in proc.stdout
     assert "seeds=1" in proc.stdout
 
