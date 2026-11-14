@@ -1,7 +1,7 @@
 import pytest
 
 from compendium.lanes import parse_task_note, ready_tasks
-from conftest import write_gate
+from conftest import write_gate, write_task
 
 
 @pytest.fixture
@@ -9,22 +9,6 @@ def vault(tmp_path, data_root):
     tasks = tmp_path / "tasks"
     tasks.mkdir()
     return tmp_path, tasks
-
-
-def write_task(tasks, task_id, status="todo", blocked_by=(), tier=2, data_gate=None):
-    lines = [
-        "---",
-        f"id: {task_id}",
-        f"status: {status}",
-        f"blocked_by: {', '.join(blocked_by)}",
-        f"tier: {tier}",
-    ]
-    if data_gate:
-        lines.append(f"data_gate: {data_gate}")
-    lines += ["---", f"# {task_id}", "notes body"]
-    path = tasks / f"{task_id}.md"
-    path.write_text("\n".join(lines) + "\n")
-    return path
 
 
 def test_parse_task_note_fields(vault):
