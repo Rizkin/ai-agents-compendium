@@ -97,7 +97,7 @@ class LaneDriver:
         self.nvm_bin = nvm_bin
         self.executor = ThreadPoolExecutor(max_workers=max_lanes)
         self.lanes: dict[int, object] = {}
-        self.refusals: list[str] = []
+        self.refusals: dict[str, str] = {}
         self.paused_until: float | None = None
         self.usage_limit_hit = False
         self.stopped = False
@@ -130,7 +130,7 @@ class LaneDriver:
                 if len(self.lanes) >= self.max_concurrent():
                     break
                 if task.tier not in self.tier_caps:
-                    self.refusals.append(
+                    self.refusals[task.id] = (
                         f"{task.id}: tier {task.tier} refused "
                         "(builders run at tier 2 or 3 only)"
                     )
@@ -152,7 +152,7 @@ class LaneDriver:
             lines.append(f"paused until: {self.paused_until:.0f}")
         for n, lane in sorted(self.lanes.items()):
             lines.append(f"lane{n}: {lane.task.id} (tier {lane.task.tier}) running")
-        lines += [f"refused: {r}" for r in self.refusals]
+        lines += [f"refused: {r}" for r in self.refusals.values()]
         return lines
 
     def _write_status_if_due(self) -> None:
@@ -182,7 +182,7 @@ class LaneDriver:
         else:
             return
         if not self.lane_dir(n).is_dir():
-            self.refusals.append(f"{task.id}: lane clone missing: {self.lane_dir(n)}")
+            self.refusals[task.id] = f"{task.id}: lane clone missing: {self.lane_dir(n)}"
             return
         future = self.executor.submit(
             self.runner.run,

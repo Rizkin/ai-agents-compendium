@@ -85,4 +85,20 @@ def test_tier_outside_2_and_3_is_refused(vault):
     driver = make_driver(tmp_path, tasks, lanes_root, runner, FakeClock())
     driver.tick()
     assert runner.calls == []
-    assert driver.refusals == ["C-09: tier 1 refused (builders run at tier 2 or 3 only)"]
+    assert list(driver.refusals.values()) == [
+        "C-09: tier 1 refused (builders run at tier 2 or 3 only)"
+    ]
+
+
+def test_refusals_dedupe_per_task_across_ticks(vault):
+    tmp_path, tasks, lanes_root = vault
+    write_task(tasks, "C-09", tier=1)
+    make_lanes(tmp_path, 5)
+    clock = FakeClock()
+    driver = make_driver(tmp_path, tasks, lanes_root, FakeRunner(), clock)
+    for _ in range(3):
+        driver.tick()
+        clock.t += 301
+    assert len(driver.refusals) == 1
+    content = (tmp_path / "lanes" / "_status.md").read_text()
+    assert content.count("refused: C-09") == 1
