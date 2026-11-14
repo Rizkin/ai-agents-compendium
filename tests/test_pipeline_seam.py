@@ -136,6 +136,22 @@ def test_run_stage_processes_queued_jobs_and_writes_gate(tmp_path, monkeypatch):
             assert "@OK@" not in part
 
 
+def test_default_pool_config_exists_and_loads_with_conservative_defaults():
+    from compendium.pipeline import cli
+    from compendium.pipeline.pool import load_pool_config
+    from compendium.routes import load_routes
+
+    assert cli.DEFAULT_POOL_CONFIG.exists()
+    config = load_pool_config(cli.DEFAULT_POOL_CONFIG)
+    assert config.worker_routes
+    assert config.defaults.max_concurrency <= 2
+    assert config.defaults.bucket_capacity >= 1
+    assert config.escalation_route == "opus"
+    route_names = set(load_routes(cli.DEFAULT_ROUTES))
+    assert set(config.worker_routes) <= route_names
+    assert config.escalation_route in route_names
+
+
 def test_status_prints_per_stage_counts(tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("COMPENDIUM_DATA", str(tmp_path / "data"))
     routes = make_routes(tmp_path)
