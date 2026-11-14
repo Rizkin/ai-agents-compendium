@@ -1,5 +1,7 @@
 import json
 
+import pytest
+
 from compendium.lanes import RunResult, _update_note, parse_task_note, ready_tasks
 from fakes import FakeClock, FakeRunner, make_driver
 from test_lanes_driver import make_lanes
@@ -17,6 +19,7 @@ def write_real_note(
     escalations=None,
     needs_user=None,
     blocked_reason=None,
+    blank_line=False,
 ):
     lines = ["---", "type: task", f"status: {status}", "stage: 4", f"tier: {tier}"]
     if escalations is not None:
@@ -37,8 +40,10 @@ def write_real_note(
         "wave: 0",
         "updated: 2026-11-14",
         "---",
-        "Body line.",
     ]
+    if blank_line:
+        lines.append("")
+    lines.append("Body line.")
     path = tasks / filename
     path.write_text("\n".join(lines) + "\n")
     return path
@@ -180,10 +185,11 @@ def test_escalations_non_digit_reads_zero_and_needs_user_case(tmp_path, data_roo
     assert task.needs_user is True
 
 
-def test_update_note_inserts_new_frontmatter_keys(tmp_path, data_root):
+@pytest.mark.parametrize("blank_line", [False, True])
+def test_update_note_inserts_new_frontmatter_keys(tmp_path, data_root, blank_line):
     tasks = tmp_path / "tasks"
     tasks.mkdir()
-    path = write_real_note(tasks, "C-05-insert.md")
+    path = write_real_note(tasks, "C-05-insert.md", blank_line=blank_line)
     task = parse_task_note(path)
     _update_note(task, "blocked", needs_user=True, blocked_reason="HARD: x", escalations=1)
     lines = path.read_text().splitlines()
@@ -193,10 +199,34 @@ def test_update_note_inserts_new_frontmatter_keys(tmp_path, data_root):
     assert "needs_user: true" in frontmatter
     assert 'blocked_reason: "HARD: x"' in frontmatter
     assert frontmatter[-1] == "---"
-    assert lines[closing + 1 :] == ["Body line."]
+    body = ["", "Body line."] if blank_line else ["Body line."]
+    assert lines[closing + 1 :] == body
 
 
-def test_update_note_replaces_existing_new_frontmatter_keys(tmp_path, data_root):
+@pytest.mark.parametrize("blank_line", [False, True])
+def test_update_note_new_keys_reparse_from_frontmatter(tmp_path, data_root, blank_line):
+    tasks = tmp_path / "tasks"
+    tasks.mkdir()
+    path = write_real_note(tasks, "C-07-reparse.md", blank_line=blank_line)
+    task = parse_task_note(path)
+    _update_note(
+        task,
+        "blocked",
+        escalations=1,
+        needs_user=True,
+        blocked_reason="HARD: gate FAIL",
+    )
+    parsed = parse_task_note(path)
+    assert parsed.status == "blocked"
+    assert parsed.escalations == 1
+    assert parsed.needs_user is True
+    assert parsed.blocked_reason == "HARD: gate FAIL"
+
+
+@pytest.mark.parametrize("blank_line", [False, True])
+def test_update_note_replaces_existing_new_frontmatter_keys(
+    tmp_path, data_root, blank_line
+):
     tasks = tmp_path / "tasks"
     tasks.mkdir()
     path = write_real_note(
@@ -205,6 +235,7 @@ def test_update_note_replaces_existing_new_frontmatter_keys(tmp_path, data_root)
         escalations=1,
         needs_user=False,
         blocked_reason="HARD: old",
+        blank_line=blank_line,
     )
     task = parse_task_note(path)
     _update_note(task, "todo", escalations=2)

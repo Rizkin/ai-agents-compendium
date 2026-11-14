@@ -1,6 +1,6 @@
 import pytest
 
-from compendium.lanes import RunResult, main
+from compendium.lanes import RunResult, main, parse_task_note
 from conftest import write_gate, write_task
 from fakes import FakeClock, FakeRunner, make_driver
 from test_lanes_driver import make_lanes
@@ -263,6 +263,34 @@ def test_needs_you_lists_todo_task_with_needs_user(vault):
     content = (tmp_path / "lanes" / "_status.md").read_text()
     assert "## Needs you" in content
     assert "- C-01: needs_user set" in content
+
+
+@pytest.mark.parametrize("blank_line", [False, True])
+def test_budget_enforced_end_to_end_with_blank_line_note(vault, blank_line):
+    tmp_path, tasks, lanes_root = vault
+    write_task(tasks, "C-01", tier=2, blank_line=blank_line)
+    make_lanes(tmp_path, 5)
+    runner = FakeRunner(
+        results=[
+            RunResult(returncode=1),
+            RunResult(stdout="DECISION: retry"),
+            RunResult(returncode=1),
+        ]
+    )
+    driver = make_driver(tmp_path, tasks, lanes_root, runner, FakeClock())
+    driver.tick()
+    driver.drain()
+    assert len(opus_calls(runner)) == 1
+    task = parse_task_note(tasks / "C-01.md")
+    assert task.status == "todo"
+    assert task.escalations == 1
+    driver.tick()
+    driver.drain()
+    assert len(opus_calls(runner)) == 1
+    task = parse_task_note(tasks / "C-01.md")
+    assert task.status == "blocked"
+    assert task.needs_user is True
+    assert task.blocked_reason == "HARD: failed again after its one Opus decision"
 
 
 def test_gate_fail_at_budget_hard_blocks_without_opus(vault, data_root):

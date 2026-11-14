@@ -36,6 +36,7 @@ def write_task(
     escalations=None,
     needs_user=None,
     blocked_reason=None,
+    blank_line=False,
 ):
     lines = [
         "---",
@@ -52,7 +53,7 @@ def write_task(
         lines.append(f'blocked_reason: "{blocked_reason}"')
     if data_gate:
         lines.append(f"data_gate: {data_gate}")
-    lines += ["---", f"# {task_id}", "notes body"]
+    lines += ["---"] + ([""] if blank_line else []) + [f"# {task_id}", "notes body"]
     path = tasks / f"{task_id}.md"
     path.write_text("\n".join(lines) + "\n")
     return path

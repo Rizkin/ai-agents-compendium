@@ -450,7 +450,8 @@ def _update_note(
     ):
         missing.append(f'blocked_reason: "{blocked_reason}"')
     if missing:
-        lines[-1:-1] = missing
+        closing = max(i for i, line in enumerate(lines) if line.strip() == "---")
+        lines[closing:closing] = missing
     if counts_line:
         body = body.rstrip("\n") + f"\n\n{counts_line}\n"
     task.path.write_text("\n".join(lines) + "\n" + body)
