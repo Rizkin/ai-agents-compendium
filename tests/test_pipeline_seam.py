@@ -136,6 +136,24 @@ def test_run_stage_processes_queued_jobs_and_writes_gate(tmp_path, monkeypatch):
             assert "@OK@" not in part
 
 
+def test_status_prints_per_stage_counts(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("COMPENDIUM_DATA", str(tmp_path / "data"))
+    routes = make_routes(tmp_path)
+    pool_cfg = make_pool_config(tmp_path)
+    store = make_store(tmp_path)
+    store.enqueue(stage="s1", job_type="synth", prompt_version="v1",
+                  prompt="@OK@ synthetic job", inputs={"n": 1})
+    store.enqueue(stage="s1", job_type="synth", prompt_version="v1",
+                  prompt="@OK@ synthetic job 2", inputs={"n": 2})
+    from compendium.pipeline.cli import main
+
+    assert main(["status", "--routes", str(routes),
+                 "--pool-config", str(pool_cfg)]) == 0
+    out = capsys.readouterr().out
+    assert "s1: done 0/2" in out
+    assert "queued 2" in out
+
+
 def run_cli_subprocess(stage, routes, pool_cfg):
     script = Path(__file__).resolve().parent / "pipeline_fixtures.py"
     return subprocess.Popen(
