@@ -1,4 +1,4 @@
-from compendium.lanes import RunResult
+from compendium.lanes import ENV_ALLOWLIST, RunResult
 from conftest import write_task
 from fakes import FakeClock, FakeRunner, make_driver
 from test_lanes_driver import make_lanes
@@ -68,3 +68,17 @@ def test_escalation_runner_receives_child_env(vault, monkeypatch):
     driver.drain()
     for call in runner.calls:
         assert FAKE not in call[2].values()
+
+
+def test_child_env_strips_provider_prefixed_vars_even_if_allowlisted(vault, monkeypatch):
+    tmp_path, tasks, lanes_root = vault
+    for name in ("OPENAI_BASE_URL", "OPENROUTER_SITE_URL", "ANTHROPIC_MODEL", "ZAI_PLAN"):
+        monkeypatch.setenv(name, FAKE)
+    monkeypatch.setattr(
+        "compendium.lanes.ENV_ALLOWLIST", (*ENV_ALLOWLIST, "OPENAI_BASE_URL")
+    )
+    driver = make_driver(tmp_path, tasks, lanes_root, FakeRunner(), FakeClock())
+    env = driver.child_env()
+    assert FAKE not in env.values()
+    for name in ("OPENAI_BASE_URL", "OPENROUTER_SITE_URL", "ANTHROPIC_MODEL", "ZAI_PLAN"):
+        assert name not in env
