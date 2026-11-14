@@ -1,0 +1,40 @@
+from compendium.lanes import RunResult
+from conftest import write_gate, write_task
+from fakes import FakeClock, FakeRunner, make_driver
+
+from test_lanes_driver import make_lanes
+
+
+def test_gate_fail_reopens_done_task_and_escalates(vault, data_root):
+    tmp_path, tasks, lanes_root = vault
+    write_task(tasks, "C-04", status="done", tier=2, data_gate="C-04")
+    write_gate(data_root, "C-04", {"status": "FAIL", "counts": {"failed": 2}})
+    make_lanes(tmp_path, 5)
+    runner = FakeRunner(results=[RunResult(stdout="decision: retry")])
+    driver = make_driver(tmp_path, tasks, lanes_root, runner, FakeClock())
+    driver.check_gates()
+    note = (tasks / "C-04.md").read_text()
+    assert "status: todo" in note  # retry decision; FAIL gate keeps it unready
+    assert "gate FAIL counts" in note
+    assert '"failed": 2' in note
+    gate_cmd, gate_cwd, _env, _timeout = runner.calls[0]
+    assert gate_cmd[:4] == ["claude", "-p", "--model", "opus"]
+    assert "gate FAIL" in gate_cmd[4]
+    assert "C-04" in gate_cmd[4]
+    assert gate_cwd == str(tmp_path)
+    escalation = (tmp_path / "escalations" / "C-04.md").read_text()
+    assert "gate FAIL" in escalation
+    assert "retry" in escalation
+
+
+def test_gate_pass_and_missing_gate_leave_done_tasks_alone(vault, data_root):
+    tmp_path, tasks, lanes_root = vault
+    write_task(tasks, "C-04", status="done", tier=2, data_gate="C-04")
+    write_task(tasks, "C-05", status="done", tier=2)
+    write_gate(data_root, "C-04", {"status": "PASS", "counts": {}})
+    make_lanes(tmp_path, 5)
+    runner = FakeRunner()
+    driver = make_driver(tmp_path, tasks, lanes_root, runner, FakeClock())
+    driver.check_gates()
+    assert runner.calls == []
+    assert "status: done" in (tasks / "C-04.md").read_text()

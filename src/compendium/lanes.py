@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import subprocess
@@ -173,16 +174,33 @@ class LaneDriver:
                 return
         if result.returncode == 0 and not result.timed_out:
             return
-        self._escalate(
-            task, result, issue="timed out" if result.timed_out else "lane failed"
-        )
-
-    def _escalate(self, task: Task, result: RunResult, issue: str) -> str:
+        issue = "timed out" if result.timed_out else "lane failed"
         session_log = (result.stdout + "\n" + result.stderr).strip()[-4000:]
+        self._escalate(task, issue, f"Session log (tail):\n{session_log}")
+
+    def check_gates(self) -> list[str]:
+        """Reopen done Tasks whose gate file now reports FAIL."""
+        reopened = []
+        for task in load_tasks(self.tasks_dir):
+            if task.status != "done" or task.data_gate is None:
+                continue
+            gate = read_gate(task.data_gate)
+            if gate.status != "FAIL":
+                continue
+            self._reopen_with_gate(task, gate)
+            reopened.append(task.id)
+        return reopened
+
+    def _reopen_with_gate(self, task: Task, gate) -> None:
+        counts = json.dumps(gate.counts, sort_keys=True)
+        _update_note(task, "blocked", counts_line=f"gate FAIL counts: {counts}")
+        self._escalate(task, "gate FAIL", f"Gate file:\nstatus: FAIL\ncounts: {counts}")
+
+    def _escalate(self, task: Task, issue: str, evidence: str) -> str:
         prompt = (
             f"Task {task.id} {issue} in a build lane.\n"
             f"Task note:\n{task.path.read_text()}\n"
-            f"Session log (tail):\n{session_log}\n"
+            f"{evidence}\n"
             "Reply with exactly one decision word: retry, re-tier, split, "
             "re-spec, park."
         )
@@ -238,7 +256,9 @@ def parse_decision(stdout: str) -> str | None:
     return None
 
 
-def _update_note(task: Task, status: str, tier: int | None = None) -> None:
+def _update_note(
+    task: Task, status: str, tier: int | None = None, counts_line: str | None = None
+) -> None:
     text = task.path.read_text()
     match = _FRONTMATTER.match(text)
     if not match:
@@ -251,6 +271,8 @@ def _update_note(task: Task, status: str, tier: int | None = None) -> None:
         elif line.startswith("tier:") and tier is not None:
             line = f"tier: {tier}"
         lines.append(line)
+    if counts_line:
+        body = body.rstrip("\n") + f"\n\n{counts_line}\n"
     task.path.write_text("\n".join(lines) + "\n" + body)
 
 
