@@ -218,6 +218,53 @@ def test_gate_fail_first_time_escalates_once_then_todo(vault, data_root):
     assert len(opus_calls(runner)) == 1
 
 
+def test_escalation_count_written_before_opus_call_survives_crash(vault):
+    tmp_path, tasks, lanes_root = budget_task(vault)
+    opus_cmds = []
+
+    class CrashingRunner:
+        def run(self, cmd, cwd, env=None, timeout=None):
+            if cmd[3] == "opus":
+                opus_cmds.append(list(cmd))
+                note = (tasks / "C-01.md").read_text()
+                assert "escalations: 1" in note
+                raise RuntimeError("driver died mid-call")
+            return RunResult(returncode=1)
+
+    driver = make_driver(
+        tmp_path, tasks, lanes_root, CrashingRunner(), FakeClock()
+    )
+    with pytest.raises(RuntimeError):
+        driver.tick()
+        driver.drain()
+    assert len(opus_cmds) == 1
+    assert "escalations: 1" in (tasks / "C-01.md").read_text()
+
+    restarted_runner = FakeRunner(results=[RunResult(returncode=1)])
+    restarted = make_driver(
+        tmp_path, tasks, lanes_root, restarted_runner, FakeClock()
+    )
+    restarted.tick()
+    restarted.drain()
+    assert opus_calls(restarted_runner) == []
+    note = (tasks / "C-01.md").read_text()
+    assert "status: blocked" in note
+    assert "needs_user: true" in note
+    assert "escalations: 1" in note
+
+
+def test_needs_you_lists_todo_task_with_needs_user(vault):
+    tmp_path, tasks, lanes_root = vault
+    write_task(tasks, "C-01", tier=2, needs_user=True)
+    make_lanes(tmp_path, 5)
+    runner = FakeRunner()
+    driver = make_driver(tmp_path, tasks, lanes_root, runner, FakeClock())
+    driver.tick()
+    content = (tmp_path / "lanes" / "_status.md").read_text()
+    assert "## Needs you" in content
+    assert "- C-01: needs_user set" in content
+
+
 def test_gate_fail_at_budget_hard_blocks_without_opus(vault, data_root):
     tmp_path, tasks, lanes_root = vault
     write_task(
