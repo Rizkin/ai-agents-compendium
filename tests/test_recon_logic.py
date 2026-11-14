@@ -5,6 +5,7 @@ from compendium.recon import (
     collect_sitemap_urls,
     crawl_seed,
     in_scope,
+    needs_render,
     normalize_url,
     parse_robots,
     parse_sitemap,
@@ -169,6 +170,16 @@ def test_collect_sitemap_urls_is_recursive_and_depth_capped():
     assert deep.urls == (origin + "/a.html",)
 
 
+def test_render_comparison_flags_pages_that_gain_text_only_when_rendered():
+    static_page = "<p>synthetic static text long enough to be a real fixture page</p>"
+    shell = "<div id='app'></div><script>document.querySelector('#app')</script>"
+    rendered = "<p>" + ("synthetic rendered text " * 20) + "</p>"
+    assert not needs_render(static_page)
+    assert needs_render(shell)
+    assert needs_render(shell, rendered)
+    assert not needs_render(static_page, static_page)
+
+
 def test_triage_units_rounds_up_at_twenty_five_pages():
     assert triage_units(0) == 0
     assert triage_units(1) == 1
@@ -230,4 +241,4 @@ def test_login_only_detected_from_http_status(status):
     )
     report = crawl_seed("W99", "http://example.invalid/", fetcher, rate_s=0)
     assert report.counts["login_only"] == 1
-    assert report.counts["fetched"] == 0
+    assert report.counts["fetched"] == 1

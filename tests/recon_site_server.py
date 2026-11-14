@@ -24,13 +24,13 @@ class FixtureServer:
         outer = self
 
         class Handler(BaseHTTPRequestHandler):
-            def do_GET(self):  # noqa: N802
+            def do_GET(self):
                 outer._handle(self)
 
-            def do_HEAD(self):  # noqa: N802
+            def do_HEAD(self):
                 outer._handle(self)
 
-            def do_POST(self):  # noqa: N802
+            def do_POST(self):
                 outer._handle(self)
 
             def log_message(self, *_args):

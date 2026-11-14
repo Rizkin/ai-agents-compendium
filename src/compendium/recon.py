@@ -1,0 +1,433 @@
+from __future__ import annotations
+
+import re
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
+from html.parser import HTMLParser
+from math import ceil
+from time import sleep as default_sleep
+from typing import Protocol
+from urllib.parse import urljoin, urlsplit, urlunsplit
+from xml.etree.ElementTree import ParseError, fromstring
+
+DEFAULT_USER_AGENT = "compendium-recon/0.1"
+DEFAULT_MAX_PAGES = 500
+DEFAULT_SITEMAP_DEPTH = 3
+MAX_REDIRECT_HOPS = 10
+MIN_TEXT_CHARS = 40
+MIN_RENDER_GAIN = 200
+TRIAGE_PAGES_PER_UNIT = 25
+
+
+@dataclass(frozen=True)
+class FetchedPage:
+    url: str
+    status: int
+    headers: Mapping[str, str]
+    body: str
+    chain: tuple[str, ...] = ()
+
+
+class Fetcher(Protocol):
+    def fetch(self, url: str) -> FetchedPage: ...
+
+
+@dataclass(frozen=True)
+class RobotsRules:
+    rules: tuple[tuple[bool, str], ...] = ()
+    sitemaps: tuple[str, ...] = ()
+
+    def allowed(self, path: str) -> bool:
+        best_length = -1
+        decision = True
+        for allow, pattern in self.rules:
+            if not pattern or not _robots_match(pattern, path):
+                continue
+            if len(pattern) > best_length or (len(pattern) == best_length and allow):
+                best_length = len(pattern)
+                decision = allow
+        return decision
+
+
+@dataclass(frozen=True)
+class Sitemap:
+    kind: str
+    urls: tuple[str, ...] = ()
+    children: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class SitemapScan:
+    urls: tuple[str, ...]
+    visited: tuple[str, ...]
+    errors: int
+
+
+@dataclass(frozen=True)
+class SeedReport:
+    id: str
+    url: str
+    counts: dict
+    redirects: tuple[dict, ...] = ()
+    login_only_urls: tuple[str, ...] = ()
+    js_only_urls: tuple[str, ...] = ()
+
+    def as_dict(self) -> dict:
+        return {
+            "id": self.id,
+            "url": self.url,
+            "counts": dict(self.counts),
+            "redirects": [dict(item) for item in self.redirects],
+            "login_only_urls": list(self.login_only_urls),
+            "js_only_urls": list(self.js_only_urls),
+        }
+
+
+def _robots_match(pattern: str, path: str) -> bool:
+    anchored = pattern.endswith("$")
+    body = pattern[:-1] if anchored else pattern
+    regex = "".join(".*" if char == "*" else re.escape(char) for char in body)
+    regex = "^" + regex + ("$" if anchored else "")
+    return re.match(regex, path) is not None
+
+
+def parse_robots(text: str, user_agent: str = DEFAULT_USER_AGENT) -> RobotsRules:
+    groups: list[tuple[list[str], list[tuple[bool, str]]]] = []
+    agents: list[str] = []
+    rules: list[tuple[bool, str]] = []
+    sitemaps: list[str] = []
+    in_rules = False
+    for raw in text.splitlines():
+        line = raw.split("#", 1)[0].strip()
+        if not line or ":" not in line:
+            continue
+        key, value = line.split(":", 1)
+        key = key.strip().lower()
+        value = value.strip()
+        if key == "user-agent":
+            if in_rules:
+                groups.append((agents, rules))
+                agents, rules, in_rules = [], [], False
+            agents.append(value.lower())
+        elif key in ("allow", "disallow") and agents:
+            rules.append((key == "allow", value))
+            in_rules = True
+        elif key == "sitemap":
+            sitemaps.append(value)
+    if agents:
+        groups.append((agents, rules))
+    return RobotsRules(
+        tuple(_select_group(groups, user_agent.lower())), tuple(sitemaps)
+    )
+
+
+def _select_group(
+    groups: Sequence[tuple[list[str], list[tuple[bool, str]]]], user_agent: str
+) -> list[tuple[bool, str]]:
+    best_agent = ""
+    best_rules: list[tuple[bool, str]] = []
+    fallback: list[tuple[bool, str]] | None = None
+    for agents, rules in groups:
+        for agent in agents:
+            if agent == "*":
+                fallback = rules
+            elif agent and agent in user_agent and len(agent) > len(best_agent):
+                best_agent, best_rules = agent, rules
+    if best_agent:
+        return best_rules
+    return fallback or []
+
+
+def parse_sitemap(text: str, base_url: str) -> Sitemap:
+    try:
+        root = fromstring(text)
+    except ParseError:
+        return Sitemap("unknown")
+    kind = _local_name(root.tag)
+    if kind not in ("urlset", "sitemapindex"):
+        return Sitemap("unknown")
+    locs = [
+        urljoin(base_url, element.text.strip())
+        for element in root.iter()
+        if _local_name(element.tag) == "loc" and element.text and element.text.strip()
+    ]
+    if kind == "urlset":
+        return Sitemap("urlset", tuple(locs))
+    return Sitemap("sitemapindex", children=tuple(locs))
+
+
+def _local_name(tag: str) -> str:
+    return tag.rsplit("}", 1)[-1]
+
+
+def collect_sitemap_urls(
+    sitemap_urls: Sequence[str],
+    fetcher: Fetcher,
+    *,
+    depth_cap: int = DEFAULT_SITEMAP_DEPTH,
+) -> SitemapScan:
+    pages: list[str] = []
+    visited: list[str] = []
+    errors = 0
+    queue = [(normalize_url(url), 0) for url in sitemap_urls]
+    while queue:
+        url, depth = queue.pop(0)
+        if url in visited or depth > depth_cap:
+            continue
+        visited.append(url)
+        try:
+            fetched = fetcher.fetch(url)
+        except OSError:
+            errors += 1
+            continue
+        if fetched.status >= 400:
+            errors += 1
+            continue
+        document = parse_sitemap(fetched.body, url)
+        for page_url in document.urls:
+            pages.append(normalize_url(page_url))
+        if depth < depth_cap:
+            for child in document.children:
+                queue.append((normalize_url(child), depth + 1))
+    return SitemapScan(tuple(pages), tuple(visited), errors)
+
+
+def normalize_url(url: str) -> str:
+    parts = urlsplit(url.strip())
+    return urlunsplit(
+        (parts.scheme.lower(), parts.netloc.lower(), parts.path or "/", parts.query, "")
+    )
+
+
+def scope_prefix(seed_url: str) -> str:
+    path = urlsplit(seed_url).path or "/"
+    if path.endswith("/"):
+        return path
+    return path.rsplit("/", 1)[0] + "/"
+
+
+def in_scope(url: str, seed_url: str) -> bool:
+    candidate = urlsplit(normalize_url(url))
+    seed = urlsplit(normalize_url(seed_url))
+    if (candidate.scheme, candidate.netloc) != (seed.scheme, seed.netloc):
+        return False
+    return (candidate.path or "/").startswith(scope_prefix(seed_url))
+
+
+def origin_of(url: str) -> str:
+    parts = urlsplit(normalize_url(url))
+    return urlunsplit((parts.scheme, parts.netloc, "", "", ""))
+
+
+def triage_units(pages: int) -> int:
+    return ceil(pages / TRIAGE_PAGES_PER_UNIT)
+
+
+class _HtmlProbe(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.links: list[str] = []
+        self.has_script = False
+        self.has_password = False
+        self._text: list[str] = []
+        self._skip = 0
+
+    def handle_starttag(self, tag, attrs):
+        attributes = dict(attrs)
+        if tag in ("script", "style"):
+            self._skip += 1
+        if tag == "script":
+            self.has_script = True
+        if tag == "a" and attributes.get("href"):
+            self.links.append(attributes["href"])
+        if tag == "input" and (attributes.get("type") or "").lower() == "password":
+            self.has_password = True
+
+    def handle_endtag(self, tag):
+        if tag in ("script", "style") and self._skip:
+            self._skip -= 1
+
+    def handle_data(self, data):
+        if not self._skip and data.strip():
+            self._text.append(data.strip())
+
+    @property
+    def text(self) -> str:
+        return " ".join(self._text)
+
+
+def probe_html(body: str) -> _HtmlProbe:
+    probe = _HtmlProbe()
+    probe.feed(body)
+    probe.close()
+    return probe
+
+
+def needs_render(
+    static_body: str,
+    rendered_body: str | None = None,
+    *,
+    min_text: int = MIN_TEXT_CHARS,
+    min_gain: int = MIN_RENDER_GAIN,
+) -> bool:
+    static = probe_html(static_body)
+    if rendered_body is None:
+        return static.has_script and len(static.text) < min_text
+    rendered = probe_html(rendered_body)
+    return (
+        len(rendered.text) >= min_text
+        and len(rendered.text) - len(static.text) >= min_gain
+    )
+
+
+class _RateLimitedFetcher:
+    def __init__(
+        self,
+        fetcher: Fetcher,
+        rate_s: float,
+        sleep: Callable[[float], None],
+    ) -> None:
+        self._fetcher = fetcher
+        self._rate_s = rate_s
+        self._sleep = sleep
+        self._started = False
+
+    def fetch(self, url: str) -> FetchedPage:
+        if self._started and self._rate_s > 0:
+            self._sleep(self._rate_s)
+        self._started = True
+        return self._fetcher.fetch(url)
+
+
+def is_login_only(fetched: FetchedPage) -> bool:
+    if fetched.status in (401, 403):
+        return True
+    segments = [part for part in urlsplit(fetched.url).path.lower().split("/") if part]
+    if any(segment in ("login", "signin", "sign-in") for segment in segments):
+        return True
+    return probe_html(fetched.body).has_password
+
+
+def crawl_seed(
+    seed_id: str,
+    seed_url: str,
+    fetcher: Fetcher,
+    *,
+    rate_s: float = 0.0,
+    max_pages: int = DEFAULT_MAX_PAGES,
+    sitemap_depth: int = DEFAULT_SITEMAP_DEPTH,
+    user_agent: str = DEFAULT_USER_AGENT,
+    sleep: Callable[[float], None] = default_sleep,
+    render_fetcher: Fetcher | None = None,
+) -> SeedReport:
+    seed = normalize_url(seed_url)
+    limited = _RateLimitedFetcher(fetcher, rate_s, sleep)
+    render_limited = (
+        _RateLimitedFetcher(render_fetcher, rate_s, sleep) if render_fetcher else None
+    )
+    origin = origin_of(seed)
+    robots_url = origin + "/robots.txt"
+    try:
+        robots_fetched = limited.fetch(robots_url)
+    except OSError:
+        robots_fetched = None
+    robots = parse_robots(
+        robots_fetched.body if robots_fetched and robots_fetched.status < 400 else "",
+        user_agent,
+    )
+
+    sitemaps = [urljoin(robots_url, entry) for entry in robots.sitemaps]
+    if not sitemaps:
+        sitemaps = [origin + "/sitemap.xml"]
+    scan = collect_sitemap_urls(sitemaps, limited, depth_cap=sitemap_depth)
+
+    candidates: list[str] = []
+    seen: set[str] = set()
+    counters = {"duplicates": 0, "out_of_scope": 0}
+
+    def offer(url: str) -> None:
+        normalized = normalize_url(url)
+        if not in_scope(normalized, seed):
+            counters["out_of_scope"] += 1
+            return
+        if normalized in seen:
+            counters["duplicates"] += 1
+            return
+        seen.add(normalized)
+        candidates.append(normalized)
+
+    offer(seed)
+    for url in scan.urls:
+        offer(url)
+
+    fetched = 0
+    disallowed = 0
+    login_only = 0
+    js_only = 0
+    redirects: list[dict] = []
+    redirect_hops = 0
+    login_urls: list[str] = []
+    js_urls: list[str] = []
+
+    index = 0
+    while index < len(candidates):
+        url = candidates[index]
+        index += 1
+        if not robots.allowed(urlsplit(url).path or "/"):
+            disallowed += 1
+            continue
+        if fetched >= max_pages:
+            break
+        try:
+            page = limited.fetch(url)
+        except OSError:
+            continue
+        fetched += 1
+        chain = page.chain or (url,)
+        if len(chain) > 1:
+            redirects.append(
+                {"from": chain[0], "to": chain[-1], "hops": len(chain) - 1}
+            )
+            redirect_hops += len(chain) - 1
+        final_url = chain[-1]
+        if is_login_only(page):
+            login_only += 1
+            login_urls.append(final_url)
+            continue
+        if render_limited is not None:
+            try:
+                rendered = render_limited.fetch(final_url)
+                wants_render = needs_render(page.body, rendered.body)
+            except OSError:
+                wants_render = needs_render(page.body)
+        else:
+            wants_render = needs_render(page.body)
+        if wants_render:
+            js_only += 1
+            js_urls.append(final_url)
+        for href in probe_html(page.body).links:
+            linked = urljoin(final_url, href)
+            if urlsplit(linked).scheme in ("http", "https"):
+                offer(linked)
+
+    counts = {
+        "in_scope": len(seen),
+        "fetched": fetched,
+        "disallowed": disallowed,
+        "login_only": login_only,
+        "js_only": js_only,
+        "duplicates": counters["duplicates"],
+        "out_of_scope": counters["out_of_scope"],
+        "redirect_chains": len(redirects),
+        "redirect_hops": redirect_hops,
+        "sitemap_errors": scan.errors,
+        "triage_units": triage_units(len(seen)),
+    }
+    return SeedReport(
+        id=seed_id,
+        url=seed,
+        counts=counts,
+        redirects=tuple(redirects),
+        login_only_urls=tuple(login_urls),
+        js_only_urls=tuple(js_urls),
+    )

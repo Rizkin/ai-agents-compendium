@@ -48,7 +48,7 @@ def test_recon_cli_against_synthetic_fixture_site(tmp_path, data_root):
     assert counts["disallowed"] == 1
     assert counts["login_only"] == 1
     assert counts["js_only"] == 1
-    assert counts["duplicates"] == 4
+    assert counts["duplicates"] == 8
     assert counts["out_of_scope"] == 1
     assert counts["redirect_chains"] == 1
     assert counts["redirect_hops"] == 2
@@ -92,10 +92,12 @@ def test_recon_cli_refuses_seeds_outside_data_root(tmp_path, data_root):
     assert "COMPENDIUM_DATA" in proc.stderr
 
 
-def test_recon_cli_accepts_comma_separated_seed_command_args(tmp_path, data_root):
+def test_recon_cli_counts_unreachable_seed_without_raising(tmp_path, data_root):
     seeds = write_seeds(data_root, [("W99", "http://127.0.0.1:9/index.html")])
     out = data_root / "recon" / "run-2"
     proc = run_recon("--seeds", str(seeds), "--out", str(out), "--rate", "0")
     assert proc.returncode == 0, proc.stderr
     report = json.loads((out / "report.json").read_text())
-    assert report["seeds"][0]["counts"]["in_scope"] == 0
+    counts = report["seeds"][0]["counts"]
+    assert counts["in_scope"] == 1
+    assert counts["fetched"] == 0
