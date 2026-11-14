@@ -256,7 +256,10 @@ class LaneDriver:
     def check_gates(self) -> list[str]:
         """Reopen done Tasks whose gate file exists and reports FAIL."""
         reopened = []
+        running = {lane.task.id for lane in self.lanes.values()}
         for task in load_tasks(self.tasks_dir):
+            if task.id in running:
+                continue
             if task.needs_user or task.status != "done" or not task.data_gate:
                 continue
             if gate_file_status(task.id) != "FAIL":

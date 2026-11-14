@@ -1,6 +1,7 @@
 import json
+from types import SimpleNamespace
 
-from compendium.lanes import RunResult
+from compendium.lanes import RunResult, parse_task_note
 from conftest import write_gate, write_task
 from fakes import FakeClock, FakeRunner, make_driver
 from test_lanes_driver import make_lanes
@@ -26,6 +27,20 @@ def test_gate_fail_reopens_done_task_and_escalates(vault, data_root):
     escalation = (tmp_path / "escalations" / "C-04.md").read_text()
     assert "gate FAIL" in escalation
     assert "retry" in escalation
+
+
+def test_running_lane_task_is_skipped_by_check_gates(vault, data_root):
+    tmp_path, tasks, lanes_root = vault
+    write_task(tasks, "C-04", status="done", tier=2, data_gate="C-04")
+    write_gate(data_root, "C-04", {"status": "FAIL", "counts": {"failed": 9}})
+    make_lanes(tmp_path, 5)
+    runner = FakeRunner()
+    driver = make_driver(tmp_path, tasks, lanes_root, runner, FakeClock())
+    driver.lanes[1] = SimpleNamespace(task=parse_task_note(tasks / "C-04.md"))
+    assert driver.check_gates() == []
+    assert runner.calls == []
+    assert "status: done" in (tasks / "C-04.md").read_text()
+    assert not (tmp_path / "escalations").exists()
 
 
 def test_tick_reopens_failed_gate_before_dependent_launches(vault, data_root):
