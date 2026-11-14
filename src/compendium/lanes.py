@@ -246,8 +246,8 @@ class LaneDriver:
             f"Task {task.id} {issue} in a build lane.\n"
             f"Task note:\n{task.path.read_text()}\n"
             f"{evidence}\n"
-            "Reply with exactly one decision word: retry, re-tier, split, "
-            "re-spec, park."
+            'Reply with the first line exactly "DECISION: <word>" where <word> '
+            "is one of: retry, re-tier, split, re-spec, park."
         )
         reply = self.runner.run(
             ["claude", "-p", "--model", "opus", prompt],
@@ -305,11 +305,18 @@ def parse_reset_time(text: str, now: float) -> float | None:
     return reset.timestamp()
 
 
+DECISION_LINE_RE = re.compile(r"(?i)^\s*DECISION:\s*([a-z][a-z-]*)\s*$")
+
+
 def parse_decision(stdout: str) -> str | None:
-    lowered = stdout.lower()
-    for word in DECISIONS:
-        if re.search(rf"\b{re.escape(word)}\b", lowered):
-            return word
+    for line in stdout.splitlines():
+        if not line.strip():
+            continue
+        match = DECISION_LINE_RE.match(line)
+        if not match:
+            return None
+        word = match.group(1).lower()
+        return word if word in DECISIONS else None
     return None
 
 
@@ -350,8 +357,8 @@ def apply_decision(task: Task, decision: str | None) -> str:
     if decision == "park":
         _update_note(task, "parked")
         return f"{task.id} parked"
-    _update_note(task, "blocked")
-    return f"{task.id} blocked; Opus reply had no decision word"
+    _update_note(task, "parked")
+    return f"{task.id} parked; decision unparseable"
 
 
 @dataclass

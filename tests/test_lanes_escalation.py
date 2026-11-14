@@ -19,7 +19,7 @@ def test_failure_escalates_to_opus_and_writes_retry_decision(one_task):
     runner = FakeRunner(
         results=[
             RunResult(returncode=1, stdout="", stderr="claude died"),
-            RunResult(stdout="My decision: retry"),
+            RunResult(stdout="DECISION: retry"),
         ]
     )
     driver = make_driver(tmp_path, tasks, lanes_root, runner, FakeClock())
@@ -41,7 +41,7 @@ def test_timeout_escalation_names_timeout(one_task):
     runner = FakeRunner(
         results=[
             RunResult(returncode=124, timed_out=True, stderr="killed"),
-            RunResult(stdout="decision: park because the task is too big"),
+            RunResult(stdout="DECISION: park"),
         ]
     )
     driver = make_driver(tmp_path, tasks, lanes_root, runner, FakeClock())
@@ -56,7 +56,7 @@ def test_timeout_escalation_names_timeout(one_task):
 def test_re_tier_decision_flips_tier(one_task):
     tmp_path, tasks, lanes_root = one_task
     runner = FakeRunner(
-        results=[RunResult(returncode=1), RunResult(stdout="re-tier")]
+        results=[RunResult(returncode=1), RunResult(stdout="DECISION: re-tier")]
     )
     driver = make_driver(tmp_path, tasks, lanes_root, runner, FakeClock())
     driver.tick()
@@ -69,7 +69,7 @@ def test_re_tier_decision_flips_tier(one_task):
 def test_split_decision_blocks_task(one_task):
     tmp_path, tasks, lanes_root = one_task
     runner = FakeRunner(
-        results=[RunResult(returncode=1), RunResult(stdout="split")]
+        results=[RunResult(returncode=1), RunResult(stdout="DECISION: split")]
     )
     driver = make_driver(tmp_path, tasks, lanes_root, runner, FakeClock())
     driver.tick()
@@ -77,7 +77,41 @@ def test_split_decision_blocks_task(one_task):
     assert "status: blocked" in (tasks / "C-01.md").read_text()
 
 
-def test_unparseable_opus_reply_records_unparseable_and_blocks(one_task):
+def test_negation_reply_without_decision_line_does_not_retry(one_task):
+    tmp_path, tasks, lanes_root = one_task
+    runner = FakeRunner(
+        results=[
+            RunResult(returncode=1),
+            RunResult(stdout="Do not retry; park the task instead."),
+        ]
+    )
+    driver = make_driver(tmp_path, tasks, lanes_root, runner, FakeClock())
+    driver.tick()
+    driver.drain()
+    assert "status: parked" in (tasks / "C-01.md").read_text()
+    escalation = (tmp_path / "escalations" / "C-01.md").read_text()
+    assert "UNPARSEABLE" in escalation
+
+
+def test_explicit_decision_line_wins_over_mentioned_words(one_task):
+    tmp_path, tasks, lanes_root = one_task
+    runner = FakeRunner(
+        results=[
+            RunResult(returncode=1),
+            RunResult(stdout="DECISION: park\nLater prose mentions retry; it must not win."),
+        ]
+    )
+    driver = make_driver(tmp_path, tasks, lanes_root, runner, FakeClock())
+    driver.tick()
+    driver.drain()
+    opus_prompt = runner.calls[1][0][4]
+    assert "DECISION:" in opus_prompt
+    assert "status: parked" in (tasks / "C-01.md").read_text()
+    escalation = (tmp_path / "escalations" / "C-01.md").read_text()
+    assert "decision: park" in escalation
+
+
+def test_unparseable_opus_reply_records_unparseable_and_parks(one_task):
     tmp_path, tasks, lanes_root = one_task
     runner = FakeRunner(
         results=[RunResult(returncode=1), RunResult(stdout="42")]
@@ -87,7 +121,7 @@ def test_unparseable_opus_reply_records_unparseable_and_blocks(one_task):
     driver.drain()
     escalation = (tmp_path / "escalations" / "C-01.md").read_text()
     assert "UNPARSEABLE" in escalation
-    assert "status: blocked" in (tasks / "C-01.md").read_text()
+    assert "status: parked" in (tasks / "C-01.md").read_text()
 
 
 def test_success_does_not_escalate(one_task):

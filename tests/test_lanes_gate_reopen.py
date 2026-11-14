@@ -9,7 +9,7 @@ def test_gate_fail_reopens_done_task_and_escalates(vault, data_root):
     write_task(tasks, "C-04", status="done", tier=2, data_gate="C-04")
     write_gate(data_root, "C-04", {"status": "FAIL", "counts": {"failed": 2}})
     make_lanes(tmp_path, 5)
-    runner = FakeRunner(results=[RunResult(stdout="decision: retry")])
+    runner = FakeRunner(results=[RunResult(stdout="DECISION: retry")])
     driver = make_driver(tmp_path, tasks, lanes_root, runner, FakeClock())
     driver.check_gates()
     note = (tasks / "C-04.md").read_text()
