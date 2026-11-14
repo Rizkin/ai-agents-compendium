@@ -53,13 +53,13 @@ Flags:
 - `--vault PATH` (all commands). Defaults to `COMPENDIUM_VAULT`. Without either, the command exits with code 2.
 - `--tasks-dir DIR` (`start`, `check-gates`). Default: `<vault>/tasks`.
 - `--lanes-root DIR` (`start`, `check-gates`). Default: `~/projects`. Lane clones are `<repo>-lane<n>` under this directory.
-- `--nvm-bin DIR` (`start`, `check-gates`). Prepended to PATH for lanes. Default: the newest `~/.nvm/versions/node/*/bin`, if present.
+- `--nvm-bin DIR` (`start`, `check-gates`). Prepended to PATH for lanes. Default: the lexicographically last `~/.nvm/versions/node/*/bin` directory, if present. This is a plain string sort, not a version sort — `v9` sorts after `v22` — so the picked bin is not necessarily the newest node installed.
 
 What it does:
 
 1. A Task is ready when its note says `status: todo`, every `blocked_by` Task is `done`, and each blocker that has a `data_gate` has a `PASS` gate file.
 2. Each ready Task runs in one free lane clone with `claude -p --model haiku --permission-mode auto "/forge next ai-agents-compendium <id>"`. One checkout never runs two sessions.
-3. Only tier 2 and tier 3 builders run. Tier 2 is capped at 2 at once and tier 3 at 4. Up to 5 lanes run, or 3 while a usage limit is in effect. Other tiers are refused and listed in `_status.md`.
+3. Only tier 2 and tier 3 builders run. Tier 2 is capped at 2 at once and tier 3 at 4. Up to 5 lanes run; once a usage limit is hit, the cap drops to 3 and stays at 3 until the driver restarts. Other tiers are refused and listed in `_status.md`.
 4. A lane failure, a timeout (2 hours per lane) or a gate `FAIL` triggers one Opus escalation per Task, counted in the note's `escalations:` field. Opus replies `retry`, `re-tier`, `split`, `re-spec` or `park`. Retry and re-tier put the Task back to `todo`. The other words, and any unreadable reply, are hard blocks.
 5. A second failure after the one escalation is a hard block: the note gets `status: blocked`, `needs_user: true` and a `blocked_reason`. The driver skips these Tasks until a person edits the note. `_status.md` lists them under `## Needs you`.
 6. A usage-limit message pauses new launches until the `resets HH:MM` time it names. If no reset time can be read, the failure is handled like any other lane failure.
