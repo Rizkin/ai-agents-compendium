@@ -205,7 +205,10 @@ class Pool:
             with os.fdopen(fd, "w", encoding="utf-8") as handle:
                 handle.write(prompt)
             prompt_file = prompt_path
-            argv.append(prompt_path)
+            if route.prompt_file_flag:
+                argv.extend([route.prompt_file_flag, prompt_path])
+            else:
+                argv.append(prompt_path)
         try:
             result = self.runner.run(
                 argv, Path.cwd(), child_env, state.limit.timeout_s, stdin_text

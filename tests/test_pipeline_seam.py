@@ -1186,6 +1186,80 @@ def test_drain_keeps_the_run_lease_alive_past_1800s(tmp_path, monkeypatch):
     )
 
 
+def make_file_route(tmp_path):
+    block = (
+        ROUTE_ENTRY.replace("NAME", "haiku")
+        .replace("ARGV", json.dumps(route_argv("haiku")))
+        .replace("TOOLS", "true")
+        .replace("SANDBOX", '""')
+        .replace(
+            "stdin_prompt = true",
+            'stdin_prompt = false\nprompt_file_flag = "--file"',
+        )
+    )
+    path = tmp_path / "routes-file.toml"
+    path.write_text(block)
+    return path
+
+
+class FileRecordingRunner:
+    """Route boundary for a route that takes the prompt as an attached file:
+    reads the file after the flag and reports its length."""
+
+    def __init__(self, clock, flag="--file"):
+        self.clock = clock
+        self.flag = flag
+        self.calls = []
+
+    def run(self, cmd, cwd, env=None, timeout=None, stdin_text=None):
+        self.calls.append({"cmd": list(cmd), "stdin": stdin_text})
+        path = cmd[cmd.index(self.flag) + 1]
+        content = Path(path).read_text()
+        self.clock.sleep(1.0)
+        return RunResult(
+            returncode=0,
+            stdout=json.dumps({"answer": "ok", "prompt_chars": len(content)}),
+        )
+
+
+def test_attached_file_prompt_reaches_the_route_through_the_file_flag(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setenv("COMPENDIUM_DATA", str(tmp_path / "data"))
+    clock = FakeClock()
+    store = make_store(tmp_path)
+    prompt = "@OK@ attached-file synthetic job"
+    key = store.enqueue(stage="s1", job_type="synth", prompt_version="v1",
+                        prompt=prompt, inputs={"n": 1})
+    from compendium.pipeline.cli import main
+
+    routes = make_file_route(tmp_path)
+    pool_cfg = make_pool_config(tmp_path, worker_routes=("haiku",))
+    route_runner = FileRecordingRunner(clock)
+    exit_code = main(
+        ["run", "--stage", "s1", "--routes", str(routes),
+         "--pool-config", str(pool_cfg)],
+        clock=clock,
+        route_runner=route_runner,
+    )
+    assert exit_code == 0
+    assert store.counts("s1")["done"] == 1
+    output = json.loads(store.output(key))
+    assert output["prompt_chars"] == len(prompt)
+    record = route_runner.calls[0]
+    assert record["stdin"] is None
+    assert record["cmd"][-2:] == ["--file", record["cmd"][-1]]
+    assert record["cmd"][-1].endswith(".prompt")
+    assert prompt not in record["cmd"], "the prompt text leaked into argv"
+
+
+def test_opencode_route_declares_the_prompt_file_flag():
+    from compendium.routes import load_routes
+
+    repo_config = Path(__file__).resolve().parents[1] / "config" / "routes.toml"
+    assert load_routes(repo_config)["opencode"].prompt_file_flag == "--file"
+
+
 def test_killed_run_resumes_without_loss_or_double_run(tmp_path, monkeypatch):
     monkeypatch.setenv("COMPENDIUM_DATA", str(tmp_path / "data"))
     monkeypatch.setenv("FAKE_ROUTE_RECORD", str(tmp_path / "argv.jsonl"))
