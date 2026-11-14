@@ -148,6 +148,9 @@ class Pool:
             name: RouteState(name, config.limit_for(name), clock)
             for name in [*config.worker_routes, config.escalation_route]
         }
+        if store is not None:
+            for name, state in self.states.items():
+                state.pause(store.route_pause(name))
         self.refusals: dict[str, str] = {}
         for name in config.worker_routes:
             reason = self._refusal_reason(routes.get(name))
