@@ -13,6 +13,7 @@ import tomllib
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
+from compendium.config import ENV_DATA, data_root
 from compendium.lanes import RunResult
 
 KNOWN_ROUTES = frozenset({"glm", "opencode", "astra", "opus", "haiku"})
@@ -292,7 +293,9 @@ def main(argv=None) -> int:
     probe_parser.add_argument("--config", type=Path, default=Path("config/routes.toml"))
     probe_parser.add_argument("--route", help="probe only this route name")
     probe_parser.add_argument("--prompt-file", type=Path, help="read the probe prompt from a file")
-    probe_parser.add_argument("--out", type=Path, help="write raw CLI output under this directory")
+    probe_parser.add_argument(
+        "--out", type=Path, help="write raw output and results.json here (default: COMPENDIUM_DATA/routes)"
+    )
     args = parser.parse_args(argv)
     routes = load_routes(args.config)
     if args.route:
@@ -301,15 +304,25 @@ def main(argv=None) -> int:
         names = [args.route]
     else:
         names = sorted(name for name, route in routes.items() if route.available)
+    if args.out:
+        out_dir = args.out
+    elif os.environ.get(ENV_DATA):
+        out_dir = data_root() / "routes"
+    else:
+        parser.error(f"{ENV_DATA} is not set; set it or pass --out")
+    out_dir.mkdir(parents=True, exist_ok=True)
     prompt = args.prompt_file.read_text() if args.prompt_file else PROBE_PROMPT
     runner = SubprocessProbeRunner()
     clock = MonotonicClock()
+    records = []
     for name in names:
         run_result, result = probe_full(routes[name], runner, clock, prompt=prompt)
-        if args.out:
-            args.out.mkdir(parents=True, exist_ok=True)
-            (args.out / f"{name}.txt").write_text(run_result.stdout + "\n" + run_result.stderr)
-        print(json.dumps(asdict(result), sort_keys=True))
+        (out_dir / f"{name}.txt").write_text(run_result.stdout + "\n" + run_result.stderr)
+        record = asdict(result)
+        records.append(record)
+        counts = {key: value for key, value in record.items() if key != "quota_line"}
+        print(json.dumps(counts, sort_keys=True))
+    (out_dir / "results.json").write_text(json.dumps(records, indent=2, sort_keys=True) + "\n")
     return 0
 
 

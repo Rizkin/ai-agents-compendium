@@ -203,6 +203,13 @@ def test_probe_record_names_env_removed_and_passed_by_name_only(monkeypatch, tmp
     assert all("SECRET_VALUE" not in name for name in result.env_removed + result.env_passed)
 
 
+@pytest.fixture(autouse=True)
+def probe_data_root(tmp_path, monkeypatch):
+    root = tmp_path / "probe-data"
+    monkeypatch.setenv("COMPENDIUM_DATA", str(root))
+    return root
+
+
 def multi_route_toml(tmp_path, names, script="good.sh"):
     text = "\n".join(
         VALID_ENTRY.replace("[glm]", f"[{name}]")
@@ -251,13 +258,48 @@ def test_cli_skips_unavailable_routes(tmp_path, cli_bin, capsys):
     assert [record["route"] for record in lines] == ["glm"]
 
 
-def test_cli_reports_quota_text_and_reset_hint(tmp_path, cli_bin, capsys):
+def read_results(out_dir):
+    return json.loads((out_dir / "results.json").read_text())
+
+
+def test_default_run_writes_raw_output_and_results_under_compendium_data(tmp_path, cli_bin, capsys):
+    config = multi_route_toml(tmp_path, ["glm"])
+    out_dir = tmp_path / "probe-data" / "routes"
+    exit_code, lines = run_cli(capsys, "probe", "--config", str(config), "--route", "glm")
+    assert exit_code == 0
+    assert (out_dir / "glm.txt").read_text().startswith(GOOD[:5])
+    records = read_results(out_dir)
+    assert len(records) == 1
+    assert records[0]["route"] == "glm"
+    assert "quota_line" in records[0]
+    assert all("quota_line" not in line for line in lines)
+
+
+def test_stdout_counts_line_drops_quota_text_but_results_keep_it(tmp_path, cli_bin, capsys):
+    from compendium.routes import main as routes_main
+
     config = multi_route_toml(tmp_path, ["glm"], script="quota.sh")
-    _, lines = run_cli(capsys, "probe", "--config", str(config), "--route", "glm")
-    record = lines[0]
+    exit_code = routes_main(
+        ["probe", "--config", str(config), "--route", "glm"]
+    )
+    captured = capsys.readouterr()
+    lines = [json.loads(line) for line in captured.out.splitlines()]
+    assert exit_code == 0
+    assert "quota_line" not in lines[0]
+    assert "usage limit" not in captured.out
+    record = read_results(tmp_path / "probe-data" / "routes")[0]
     assert record["quota_hit"] is True
     assert "usage limit" in record["quota_line"]
     assert record["reset_hint"] == "17:30"
+
+
+def test_missing_compendium_data_without_out_errors(tmp_path, cli_bin, capsys, monkeypatch):
+    monkeypatch.delenv("COMPENDIUM_DATA", raising=False)
+    config = multi_route_toml(tmp_path, ["glm"])
+    with pytest.raises(SystemExit) as exc:
+        run_cli(capsys, "probe", "--config", str(config), "--route", "glm")
+    assert exc.value.code != 0
+    assert "COMPENDIUM_DATA" in capsys.readouterr().err
 
 
 def test_cli_prompt_file_reaches_cli_stdin(tmp_path, cli_bin, capsys):
