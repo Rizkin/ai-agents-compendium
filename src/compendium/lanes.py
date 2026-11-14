@@ -74,13 +74,29 @@ LANE_BASH_TIMEOUT_MS = "3600000"
 DEFAULT_TIER_CAPS = {2: 2, 3: 4}
 
 
-def lane_command(task_id: str) -> list[str]:
+TIER3_LANE_PROMPT = (
+    " For every Tier 3 build run bin/build with --tool opencode; "
+    "Command Code is not a builder route in this project."
+)
+
+
+def lane_command(task_id: str, tier: int | None = None) -> list[str]:
+    prompt = HEADLESS_LANE_PROMPT + (TIER3_LANE_PROMPT if tier == 3 else "")
     return [
         *LANE_COMMAND,
         "--append-system-prompt",
-        HEADLESS_LANE_PROMPT,
+        prompt,
         f"/forge next ai-agents-compendium {task_id}",
     ]
+
+
+@dataclass(frozen=True)
+class _PendingEscalation:
+    task: Task
+    issue: str
+    evidence: str
+    lane_rc: int | None
+    due_at: float
 
 
 class LaneDriver:
@@ -123,6 +139,8 @@ class LaneDriver:
         self.builder_alive = builder_alive or default_builder_alive
         self.pending_relaunches: list[Task] = []
         self.recovered: set[str] = set()
+        self.pending_escalations: dict[str, _PendingEscalation] = {}
+        self.escalation_failures: dict[str, int] = {}
 
     def lane_dir(self, n: int) -> Path:
         return self.lanes_root / f"{self.repo_name}-lane{n}"
@@ -143,13 +161,17 @@ class LaneDriver:
         if not self.stopped and not (
             self.paused_until is not None and self.clock.now() < self.paused_until
         ):
+            self._run_due_escalations()
             lane_ids = {lane.task.id for lane in self.lanes.values()}
             queued_ids = {t.id for t in self.pending_relaunches}
-            self._recover_stranded(lane_ids | queued_ids)
-            self._consume_relaunches(lane_ids)
-            active_ids = {lane.task.id for lane in self.lanes.values()} | {
-                t.id for t in self.pending_relaunches
-            }
+            held_ids = set(self.pending_escalations)
+            self._recover_stranded(lane_ids | queued_ids | held_ids)
+            self._consume_relaunches(lane_ids | held_ids)
+            active_ids = (
+                {lane.task.id for lane in self.lanes.values()}
+                | {t.id for t in self.pending_relaunches}
+                | held_ids
+            )
             for task in ready_tasks(self.tasks_dir):
                 if task.id in active_ids:
                     continue
@@ -219,6 +241,11 @@ class LaneDriver:
             lines.append(f"lane{n}: {lane.task.id} (tier {lane.task.tier}) running")
         lines += [f"refused: {r}" for r in self.refusals.values()]
         lines += list(self.stalled.values())
+        lines += [
+            f"{task_id}: Opus escalation retry pending "
+            f"(failure {self.escalation_failures.get(task_id, 0)} of {MAX_ESCALATION_CALL_FAILURES})"
+            for task_id in self.pending_escalations
+        ]
         needs = [
             f"- {t.id}: {t.blocked_reason or 'needs_user set'}"
             for t in load_tasks(self.tasks_dir)
@@ -263,7 +290,7 @@ class LaneDriver:
         env["BASH_MAX_TIMEOUT_MS"] = LANE_BASH_TIMEOUT_MS
         future = self.executor.submit(
             self.runner.run,
-            lane_command(task.id),
+            lane_command(task.id, task.tier),
             self.lane_dir(n),
             env,
             self.task_timeout_s,
@@ -307,7 +334,7 @@ class LaneDriver:
                 return
         if result.returncode == 0 and not result.timed_out:
             if fresh.status == "todo":
-                self.stalled[task.id] = f"{task.id}: exited without status change"
+                self._exit_before_start(task, fresh, result)
             elif fresh.status == "doing":
                 self._exit_safety_net(task, fresh, result)
             return
@@ -315,24 +342,41 @@ class LaneDriver:
         session_log = (result.stdout + "\n" + result.stderr).strip()[-4000:]
         self._escalate(task, issue, f"Session log (tail):\n{session_log}", lane_rc=result.returncode)
 
+    def _exit_before_start(self, task: Task, fresh: Task, result: RunResult) -> None:
+        """rc 0 with the note still todo: the lane never began the Task.
+
+        Counts against the same lane_relaunches budget as a mid-Task exit. The ready loop
+        relaunches a todo note on its own, so nothing is queued here."""
+        if self.builder_alive(fresh):
+            self.stalled[task.id] = f"{task.id}: exited without status change"
+            return
+        if fresh.relaunches >= MAX_LANE_RELAUNCHES:
+            self._hard_block_lane_exit(task, fresh, result, "before the Task starts")
+            return
+        _update_note(fresh, fresh.status, relaunches=fresh.relaunches + 1)
+
+    def _hard_block_lane_exit(
+        self, task: Task, fresh: Task, result: RunResult, when: str
+    ) -> None:
+        issue = f"lane keeps exiting {when}"
+        _update_note(
+            fresh, "blocked", needs_user=True, blocked_reason=f"HARD: {issue}"
+        )
+        self._write_escalation(
+            task,
+            issue,
+            None,
+            f"{task.id} blocked as hard error",
+            lane_rc=result.returncode,
+            hard=True,
+            reason=f"{issue} after {MAX_LANE_RELAUNCHES} relaunches",
+        )
+
     def _exit_safety_net(self, task: Task, fresh: Task, result: RunResult) -> None:
         if self.builder_alive(fresh):
             return
         if fresh.relaunches >= MAX_LANE_RELAUNCHES:
-            _update_note(
-                fresh,
-                "blocked",
-                needs_user=True,
-                blocked_reason="HARD: lane keeps exiting mid-Task",
-            )
-            self._write_escalation(
-                task,
-                "lane keeps exiting mid-Task",
-                None,
-                f"{task.id} blocked as hard error",
-                lane_rc=result.returncode,
-                hard=True,
-            )
+            self._hard_block_lane_exit(task, fresh, result, "mid-Task")
             return
         _update_note(fresh, fresh.status, relaunches=fresh.relaunches + 1)
         self.pending_relaunches.append(fresh)
@@ -393,6 +437,12 @@ class LaneDriver:
             )
         except OSError as exc:
             reply = RunResult(returncode=127, stderr=f"escalation failed: {exc}")
+        if reply.returncode != 0:
+            self._escalation_call_failed(
+                task, issue, evidence, lane_rc, reply, counted.escalations
+            )
+            return None
+        self.escalation_failures.pop(task.id, None)
         decision = parse_decision(reply.stdout)
         counted = parse_task_note(task.path)
         effect = apply_decision(counted, decision)
@@ -407,6 +457,65 @@ class LaneDriver:
         )
         return decision
 
+    def _escalation_call_failed(
+        self,
+        task: Task,
+        issue: str,
+        evidence: str,
+        lane_rc: int | None,
+        reply: RunResult,
+        escalations_before: int,
+    ) -> None:
+        """The Opus call itself exited non-zero: that is not a decision and costs no escalation."""
+        current = parse_task_note(task.path)
+        _update_note(current, current.status, escalations=escalations_before)
+        failures = self.escalation_failures.get(task.id, 0) + 1
+        self.escalation_failures[task.id] = failures
+        if failures >= MAX_ESCALATION_CALL_FAILURES:
+            self.pending_escalations.pop(task.id, None)
+            self.escalation_failures.pop(task.id, None)
+            current = parse_task_note(task.path)
+            _update_note(
+                current,
+                "blocked",
+                needs_user=True,
+                blocked_reason="HARD: Opus escalation unavailable",
+            )
+            self._write_escalation(
+                task,
+                issue,
+                None,
+                f"{task.id} blocked as hard error after {failures} failed Opus calls",
+                lane_rc=lane_rc,
+                hard=True,
+                call_failed=reply,
+            )
+            return
+        delay = ESCALATION_RETRY_BACKOFF_S[failures - 1]
+        self.pending_escalations[task.id] = _PendingEscalation(
+            task, issue, evidence, lane_rc, self.clock.now() + delay
+        )
+        self._write_escalation(
+            task,
+            issue,
+            None,
+            f"{task.id} held; Opus call retried in {delay:.0f}s "
+            f"(failure {failures} of {MAX_ESCALATION_CALL_FAILURES})",
+            lane_rc=lane_rc,
+            call_failed=reply,
+        )
+
+    def _run_due_escalations(self) -> None:
+        now = self.clock.now()
+        for task_id, pending in list(self.pending_escalations.items()):
+            if pending.due_at > now:
+                continue
+            del self.pending_escalations[task_id]
+            if parse_task_note(pending.task.path).needs_user:
+                self.escalation_failures.pop(task_id, None)
+                continue
+            self._escalate(pending.task, pending.issue, pending.evidence, pending.lane_rc)
+
     def _write_escalation(
         self,
         task: Task,
@@ -416,12 +525,20 @@ class LaneDriver:
         reply: RunResult | None = None,
         lane_rc: int | None = None,
         hard: bool = False,
+        reason: str | None = None,
+        call_failed: RunResult | None = None,
     ) -> None:
         escalations = self.vault_dir / "escalations"
         escalations.mkdir(parents=True, exist_ok=True)
         rc_part = f" (lane rc={lane_rc})" if lane_rc is not None else ""
         lines = [f"issue: {task.id} {issue}{rc_part}"]
-        if reply is None:
+        if call_failed is not None:
+            lines.append(f"decision: none (Opus call failed, rc={call_failed.returncode})")
+            lines.append(f"stderr: {redact_stderr(call_failed.stderr)}")
+        elif reply is None and reason is not None:
+            lines.append("decision: none (Opus not called)")
+            lines.append(f"reason: {reason}")
+        elif reply is None:
             lines.append("decision: budget spent (Opus not called)")
             lines.append("reason: one Opus decision already used")
         else:
@@ -445,6 +562,26 @@ class LaneDriver:
 DECISIONS = ("retry", "re-tier", "split", "re-spec", "park")
 ESCALATION_TIMEOUT_S = 1800.0
 MAX_LANE_RELAUNCHES = 2
+MAX_ESCALATION_CALL_FAILURES = 3
+ESCALATION_RETRY_BACKOFF_S = (900.0, 3600.0)
+STDERR_TAIL_CHARS = 600
+_SECRET_PATTERNS = (
+    re.compile(r"(?i)\b(?:bearer|basic)\s+[A-Za-z0-9._~+/=-]+"),
+    re.compile(
+        r"(?i)\b[\w.-]*(?:token|key|secret|password|passwd|credential|authorization)"
+        r"[\w.-]*\s*[=:]\s*\S+"
+    ),
+    re.compile(r"\b(?:sk|pk|ghp|gho|ghs|github_pat|xox[a-z])[-_][A-Za-z0-9_-]{8,}"),
+    re.compile(r"(?=[A-Za-z0-9+/_=-]*\d)[A-Za-z0-9+/_=-]{32,}"),
+)
+
+
+def redact_stderr(text: str, limit: int = STDERR_TAIL_CHARS) -> str:
+    """One line, secrets masked, last `limit` characters: safe to keep in the vault."""
+    flat = " ".join(text.split())
+    for pattern in _SECRET_PATTERNS:
+        flat = pattern.sub("<redacted>", flat)
+    return flat[-limit:] or "(empty)"
 STOP_FLAG = "_stop"
 STATUS_FILE = "_status.md"
 OPPOSITE_TIER = {2: 3, 3: 2}

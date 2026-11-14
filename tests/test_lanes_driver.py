@@ -50,13 +50,15 @@ def test_launch_does_not_write_task_note(vault):
     driver.drain()
 
 
-def test_rc0_exit_with_todo_note_launched_once_with_status_line(vault):
+def test_rc0_exit_with_todo_note_and_live_builder_launched_once_with_status_line(vault):
     tmp_path, tasks, lanes_root = vault
     write_task(tasks, "C-07", tier=2)
     make_lanes(tmp_path, 5)
     clock = FakeClock()
     runner = FakeRunner()
-    driver = make_driver(tmp_path, tasks, lanes_root, runner, clock)
+    driver = make_driver(
+        tmp_path, tasks, lanes_root, runner, clock, builder_alive=lambda task: True
+    )
     driver.tick()
     driver.drain()
     driver.tick()

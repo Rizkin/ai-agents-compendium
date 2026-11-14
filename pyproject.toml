@@ -3,10 +3,18 @@ name = "compendium"
 version = "0.1.0"
 description = "ai-agents-compendium bootstrap: config loader, lanes driver, leak scan"
 requires-python = ">=3.12"
-dependencies = []
+dependencies = [
+    "playwright>=1.49",
+    "pymupdf>=1.25",
+    "pypdfium2>=5",
+    "pillow>=10",
+]
 
 [dependency-groups]
 dev = ["pytest>=8", "ruff>=0.8"]
+local = [
+    "playwright>=1.48",
+]
 
 [build-system]
 requires = ["hatchling"]
@@ -19,6 +27,8 @@ packages = ["src/compendium"]
 lanes = "compendium.lanes:main"
 leakscan = "compendium.leakscan:main"
 routes = "compendium.routes:main"
+compendium-spike-dark = "compendium.spike_dark:main"
+page-stack = "compendium.page_stack:main"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
