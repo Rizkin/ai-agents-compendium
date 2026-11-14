@@ -1,0 +1,35 @@
+"""Seam tests for the C-04 region-anchoring spike."""
+
+from compendium.spike_anchor import Y_TOLERANCE, anchor, read_outline
+from tests.synthetic_pdf import make_book
+
+
+def test_outline_leaves_anchor_to_page_and_y(tmp_path):
+    pdf = tmp_path / "book.pdf"
+    make_book(
+        pdf,
+        pages=3,
+        headings=[
+            (0, "Heading A", 100),
+            (1, "Heading B", 300),
+            (2, "Heading C", 150),
+        ],
+        outline=[
+            ("Heading A", 0, 0, 100),
+            ("Heading B", 1, 0, None),
+            ("Heading C", 2, 0, None),
+        ],
+    )
+    outline = read_outline(pdf)
+    assert [e.title for e in outline] == ["Heading A", "Heading B", "Heading C"]
+    assert [e.page for e in outline] == [0, 1, 2]
+    assert outline[0].dest_y == 100
+    assert outline[1].dest_y is None
+
+    anchors, misses = anchor(pdf, outline)
+    assert misses == []
+    assert [a.page for a in anchors] == [0, 1, 2]
+    for a, expected_y in zip(anchors, (100, 300, 150)):
+        assert a.method == "outline"
+        assert abs(a.y - expected_y) <= Y_TOLERANCE
+    assert [a.leaf_index for a in anchors] == [0, 1, 2]
