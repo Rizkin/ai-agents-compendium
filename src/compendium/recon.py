@@ -299,10 +299,14 @@ class _RateLimitedFetcher:
         return self._fetcher.fetch(url)
 
 
-def is_login_only(fetched: FetchedPage) -> bool:
+def is_login_only(fetched: FetchedPage, final_url: str | None = None) -> bool:
     if fetched.status in (401, 403):
         return True
-    segments = [part for part in urlsplit(fetched.url).path.lower().split("/") if part]
+    segments = [
+        part
+        for part in urlsplit(final_url or fetched.url).path.lower().split("/")
+        if part
+    ]
     if any(segment in ("login", "signin", "sign-in") for segment in segments):
         return True
     return probe_html(fetched.body).has_password
@@ -390,7 +394,7 @@ def crawl_seed(
             )
             redirect_hops += len(chain) - 1
         final_url = chain[-1]
-        if is_login_only(page):
+        if is_login_only(page, final_url):
             login_only += 1
             login_urls.append(final_url)
             continue

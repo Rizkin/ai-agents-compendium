@@ -69,14 +69,12 @@ def run(args: argparse.Namespace) -> int:
         print(f"recon: seed table not found: {seeds_path}", file=sys.stderr)
         return 2
 
-    fetcher = StaticFetcher(user_agent=DEFAULT_USER_AGENT)
-    render_fetcher = None
-    if args.render:
-        render_fetcher = (
-            fetcher if args.fetcher == "playwright" else PlaywrightFetcher()
-        )
     if args.fetcher == "playwright":
-        fetcher = render_fetcher or PlaywrightFetcher()
+        fetcher = PlaywrightFetcher()
+        render_fetcher = None
+    else:
+        fetcher = StaticFetcher(user_agent=DEFAULT_USER_AGENT)
+        render_fetcher = PlaywrightFetcher() if args.render else None
 
     reports = [
         crawl_seed(
@@ -87,7 +85,7 @@ def run(args: argparse.Namespace) -> int:
             max_pages=args.max_pages,
             sitemap_depth=args.sitemap_depth,
             user_agent=DEFAULT_USER_AGENT,
-            render_fetcher=render_fetcher if args.render else None,
+            render_fetcher=render_fetcher,
         )
         for seed_id, url in load_seeds(seeds_path)
     ]
