@@ -1,14 +1,21 @@
 """C-01 dark-mode inversion spike harness (docs/forge/C-01.md)."""
 
 import argparse
+import ctypes
 import json
 import sys
+from collections import Counter
 from pathlib import Path
 
+import pypdfium2 as pdfium
+import pypdfium2.raw as C
+
 NAVY = (16, 24, 48)
+WHITE = (255, 255, 255)
 KINDS = ("text", "code", "raster_figure", "vector_diagram")
+TEXT_KINDS = ("text", "code")
 SCHEMA = "c01-spike-metrics/1"
-EPS = 1e-6
+NO_SMOOTH = C.FPDF_RENDER_NO_SMOOTHTEXT | C.FPDF_RENDER_NO_SMOOTHPATH | C.FPDF_RENDER_NO_SMOOTHIMAGE
 
 
 class RegionsError(ValueError):
@@ -67,6 +74,9 @@ def _load_regions(path, page_sizes):
         if page >= len(page_sizes):
             raise RegionsError(f"page {page} out of range for kind {kind!r}")
         bbox = [float(v) for v in item["bbox"]]
+        width, height = page_sizes[page]
+        if not (0 <= bbox[0] and 0 <= bbox[1] and bbox[2] <= width and bbox[3] <= height):
+            raise RegionsError(f"bbox outside the page for kind {kind!r}")
         regions.append({"kind": kind, "page": page, "bbox": bbox})
     return data["book"], regions, [k for k in KINDS if k not in seen]
 
@@ -91,22 +101,104 @@ def _check_region(item):
     return kind
 
 
-def _open_doc(path):
-    import pypdfium2 as pdfium
+def _rect(left, bottom, right, top, fill, blend=None):
+    obj = C.FPDFPageObj_CreateNewRect(left, bottom, right, top)
+    C.FPDFPageObj_SetFillColor(obj, fill[0], fill[1], fill[2], 255)
+    C.FPDFPath_SetDrawMode(obj, C.FPDF_FILLMODE_WINDING, False)
+    if blend is not None:
+        C.FPDFPageObj_SetBlendMode(obj, blend.encode())
+    return obj
 
+
+def _render(path, page_index, bbox, scale, layers=()):
+    """Render the bbox clip with a paper layer and optional overlay layers.
+
+    Returns (pixels, width, height) where pixels is a list of (r, g, b)
+    tuples in row-major order from the top-left of the clip.
+    """
+    try:
+        doc = pdfium.PdfDocument(str(path))
+    except Exception as exc:
+        raise PdfError(f"cannot open PDF: {type(exc).__name__}") from exc
+    try:
+        page = doc[page_index]
+        x0, y0, x1, y1 = bbox
+        C.FPDFPage_SetCropBox(page.raw, x0, y0, x1, y1)
+        C.FPDFPage_InsertObjectAtIndex(page.raw, _rect(x0, y0, x1, y1, WHITE), 0)
+        for left, bottom, right, top, fill, blend in layers:
+            C.FPDFPage_InsertObject(page.raw, _rect(left, bottom, right, top, fill, blend))
+        C.FPDFPage_GenerateContent(page.raw)
+        width = round((x1 - x0) * scale)
+        height = round((y1 - y0) * scale)
+        bmp = C.FPDFBitmap_Create(width, height, 0)
+        try:
+            C.FPDFBitmap_FillRect(
+                bmp, 0, 0, width, height, (255 << 24) | (255 << 16) | (255 << 8) | 255
+            )
+            C.FPDF_RenderPageBitmap(bmp, page.raw, 0, 0, width, height, 0, NO_SMOOTH)
+            stride = C.FPDFBitmap_GetStride(bmp)
+            buf = ctypes.string_at(C.FPDFBitmap_GetBuffer(bmp), stride * height)
+        finally:
+            C.FPDFBitmap_Destroy(bmp)
+    finally:
+        doc.close()
+    pixels = []
+    for row in range(height):
+        base = row * stride
+        pixels.extend(
+            (buf[base + 4 * col + 2], buf[base + 4 * col + 1], buf[base + 4 * col])
+            for col in range(width)
+        )
+    return pixels, width, height
+
+
+def _srgb_linear(v):
+    s = v / 255
+    return s / 12.92 if s <= 0.04045 else ((s + 0.055) / 1.055) ** 2.4
+
+
+def _luminance(rgb):
+    r, g, b = (_srgb_linear(v) for v in rgb)
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b
+
+
+def _contrast_ratio(a, b):
+    la, lb = _luminance(a), _luminance(b)
+    lighter, darker = max(la, lb), min(la, lb)
+    return round((lighter + 0.05) / (darker + 0.05), 2)
+
+
+def _text_contrast(pixels, width, height):
+    counts = Counter(pixels)
+    background = counts.most_common(1)[0][0]
+    total = width * height
+    candidates = [c for c, n in counts.items() if n / total >= 0.005]
+    if len(candidates) < 2:
+        return None
+    return _contrast_ratio(max(candidates, key=lambda c: _contrast_ratio(c, background)), background)
+
+
+def _baseline(path, region, scale):
+    pixels, width, height = _render(path, region["page"], region["bbox"], scale)
+    if region["kind"] not in TEXT_KINDS:
+        return {"text_contrast_ratio": None}
+    return {"text_contrast_ratio": _text_contrast(pixels, width, height)}
+
+
+def _open_doc(path):
     try:
         return pdfium.PdfDocument(str(path))
     except Exception as exc:
         raise PdfError(f"cannot open PDF: {type(exc).__name__}") from exc
 
 
-def _region_metrics(args, doc, region):
+def _region_metrics(path, region, scale):
     return {
         "kind": region["kind"],
         "page": region["page"],
         "bbox": region["bbox"],
         "figure_boxes": [],
-        "baseline": {"text_contrast_ratio": None},
+        "baseline": _baseline(path, region, scale),
         "variants": {},
     }
 
@@ -117,13 +209,18 @@ def main(argv=None):
         return 2
     try:
         doc = _open_doc(args.pdf)
-        page_sizes = [doc[i].get_size() for i in range(len(doc))]
+        try:
+            page_sizes = [doc[i].get_size() for i in range(len(doc))]
+        finally:
+            doc.close()
         book, regions, missing = _load_regions(args.regions, page_sizes)
         metrics = {
             "schema": SCHEMA,
             "book": book,
             "navy": list(NAVY),
-            "regions": [_region_metrics(args, doc, region) for region in regions],
+            "regions": [
+                _region_metrics(args.pdf, region, args.scale) for region in regions
+            ],
             "missing_kinds": missing,
         }
     except RegionsError as exc:

@@ -27,6 +27,7 @@ def _wchars(s):
 def _rect(left, bottom, right, top, fill):
     obj = C.FPDFPageObj_CreateNewRect(left, bottom, right, top)
     C.FPDFPageObj_SetFillColor(obj, fill[0], fill[1], fill[2], 255)
+    C.FPDFPath_SetDrawMode(obj, C.FPDF_FILLMODE_WINDING, False)
     return obj
 
 
@@ -39,6 +40,10 @@ def _text(doc, font, chars, size, x, y):
     return obj
 
 
+def _argb(r, g, b, a=255):
+    return (a << 24) | (r << 16) | (g << 8) | b
+
+
 def _image(page, doc):
     obj = C.FPDFPageObj_NewImageObj(doc.raw)
     bmp = C.FPDFBitmap_Create(2, 2, 0)
@@ -49,7 +54,7 @@ def _image(page, doc):
         ("bottom_right", (1, 1)),
     ):
         r, g, b = QUADRANT_COLORS[name]
-        C.FPDFBitmap_FillRect(bmp, x, y, 1, 1, r, g, b, 255)
+        C.FPDFBitmap_FillRect(bmp, x, y, 1, 1, _argb(r, g, b))
     pages = (C.FPDF_PAGE * 1)(page.raw)
     C.FPDFImageObj_SetBitmap(pages, 1, obj, bmp)
     C.FPDFBitmap_Destroy(bmp)
@@ -61,11 +66,11 @@ def _image(page, doc):
 def build_book(path):
     doc = pdfium.PdfDocument.new()
     p0 = doc.new_page(PAGE_W, PAGE_H)
-    C.FPDFPage_InsertObject(p0.raw, _text(doc, "helv", TEXT_CHARS, 12.0, 10.0, 30.0))
+    C.FPDFPage_InsertObject(p0.raw, _text(doc, "Helvetica", TEXT_CHARS, 12.0, 10.0, 30.0))
     C.FPDFPage_GenerateContent(p0.raw)
     p1 = doc.new_page(PAGE_W, PAGE_H)
     C.FPDFPage_InsertObject(p1.raw, _rect(8.0, 8.0, 136.0, 64.0, CODE_BG))
-    C.FPDFPage_InsertObject(p1.raw, _text(doc, "cour", CODE_CHARS, 10.0, 12.0, 24.0))
+    C.FPDFPage_InsertObject(p1.raw, _text(doc, "Courier", CODE_CHARS, 10.0, 12.0, 24.0))
     C.FPDFPage_GenerateContent(p1.raw)
     p2 = doc.new_page(PAGE_W, PAGE_H)
     C.FPDFPage_InsertObject(p2.raw, _image(p2, doc))
