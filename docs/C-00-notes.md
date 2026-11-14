@@ -1,0 +1,27 @@
+# C-00 bootstrap notes
+
+## Glossary
+
+- **lane**: one git clone checkout of the repo; a build Task runs in exactly one lane, never two sessions in one checkout. Up to 5 lanes, scaled to 3 while a usage limit is in effect.
+- **ready-set**: the Tasks whose note says `status: todo`, whose `blocked_by` ids are all `done`, and whose `data_gate` file (if any) reports `PASS`.
+- **gate file**: JSON file under `COMPENDIUM_DATA/gates/` named per Task; its `status` field (PASS/FAIL) gates readiness, and a later FAIL on a done Task re-blocks it with counts and escalates.
+- **V0**: the first end-to-end bootstrap milestone of the compendium build (spec sections 1-12); C-00 exists to make V0's lane machinery runnable headless.
+- **escalation**: when a lane fails, times out, or hits a gate FAIL, the driver asks Opus with the task note and evidence; the one-word reply (retry, re-tier, split, re-spec, park) is applied to the note and written to `escalations/<task>.md`.
+
+## ADR: injectable runner, env allowlist, push-time leakscan
+
+**Status:** accepted (2026-11-14)
+
+**Context.** Lane launches shell out to `claude -p`; tests must not spawn real sessions or inherit a parent environment that holds provider keys, and nothing must leak book/web/generated text into git.
+
+**Decision.**
+
+1. *Injectable runner.* `LaneDriver` takes a `runner` and `clock` object; production passes `SubprocessRunner`/`RealClock`, tests pass `FakeRunner`/`FakeClock`. All launches (lanes and Opus escalations) go through the same seam.
+2. *Env allowlist.* `child_env()` builds the child environment from an allowlist (PATH with the nvm bin prepended, HOME, TERM, LANG, USER, `XDG_*`, git identity vars, COMPENDIUM_DATA) instead of copying `os.environ`, then strips `OPENAI_API_KEY`, `OPENROUTER_API_KEY`, `ANTHROPIC_API_KEY`, any `ANTHROPIC_*`/`ZAI_*` var and anything matching `*_KEY`/`*_TOKEN`/`*_SECRET`. Belt and braces: the allowlist already excludes unknown vars; the strip guards against future allowlist growth.
+3. *Push-time leakscan.* `compendium.leakscan` (wrapper `tools/leakscan`) scans staged content for banned text before any push; `tools/lanes` wraps the driver for headless runs. Both call `main()` via `uv run`.
+
+**Consequences.** Child processes see only the variables needed to run git/python; a planted secret in the parent env cannot reach a lane. Tests assert absence by key name and a fake sentinel value, never by printing environment content.
+
+## Rules reminder
+
+See the project CLAUDE.md: builders at tier 2/3 only, single openai reviewer, no book/web/generated text in git, vault writes only under `Forge/ai-agents-compendium/`, never invent content or verification results (mark UNRESOLVED/UNVERIFIED).

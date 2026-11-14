@@ -11,6 +11,7 @@ def test_tool_wrapper_help(tool):
     script = REPO_ROOT / "tools" / tool
     proc = subprocess.run(
         ["sh", str(script), "--help"],
+        check=False,
         cwd=REPO_ROOT,
         capture_output=True,
         text=True,
