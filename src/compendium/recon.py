@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from html.parser import HTMLParser
 from math import ceil
 from time import sleep as default_sleep
@@ -91,6 +91,16 @@ def _robots_match(pattern: str, path: str) -> bool:
     return re.match(regex, path) is not None
 
 
+def _robots_target(url: str) -> str:
+    parts = urlsplit(url)
+    path = parts.path or "/"
+    return f"{path}?{parts.query}" if parts.query else path
+
+
+def _robots_allowed(robots: RobotsRules | None, url: str) -> bool:
+    return robots is None or robots.allowed(_robots_target(url))
+
+
 def parse_robots(text: str, user_agent: str = DEFAULT_USER_AGENT) -> RobotsRules:
     groups: list[tuple[list[str], list[tuple[bool, str]]]] = []
     agents: list[str] = []
@@ -124,18 +134,22 @@ def parse_robots(text: str, user_agent: str = DEFAULT_USER_AGENT) -> RobotsRules
 def _select_group(
     groups: Sequence[tuple[list[str], list[tuple[bool, str]]]], user_agent: str
 ) -> list[tuple[bool, str]]:
-    best_agent = ""
-    best_rules: list[tuple[bool, str]] = []
-    fallback: list[tuple[bool, str]] | None = None
+    best_length = -1
+    specific: list[tuple[bool, str]] = []
+    fallback: list[tuple[bool, str]] = []
     for agents, rules in groups:
         for agent in agents:
             if agent == "*":
-                fallback = rules
-            elif agent and agent in user_agent and len(agent) > len(best_agent):
-                best_agent, best_rules = agent, rules
-    if best_agent:
-        return best_rules
-    return fallback or []
+                fallback.extend(rules)
+            elif agent and agent in user_agent:
+                if len(agent) > best_length:
+                    best_length = len(agent)
+                    specific = list(rules)
+                elif len(agent) == best_length:
+                    specific.extend(rules)
+    if best_length >= 0:
+        return specific
+    return fallback
 
 
 def parse_sitemap(text: str, base_url: str) -> Sitemap:
@@ -165,6 +179,7 @@ def collect_sitemap_urls(
     fetcher: Fetcher,
     *,
     depth_cap: int = DEFAULT_SITEMAP_DEPTH,
+    robots: RobotsRules | None = None,
 ) -> SitemapScan:
     pages: list[str] = []
     visited: list[str] = []
@@ -175,6 +190,8 @@ def collect_sitemap_urls(
         if url in visited or depth > depth_cap:
             continue
         visited.append(url)
+        if not _robots_allowed(robots, url):
+            continue
         try:
             fetched = fetcher.fetch(url)
         except OSError:
@@ -184,6 +201,9 @@ def collect_sitemap_urls(
             errors += 1
             continue
         document = parse_sitemap(fetched.body, url)
+        if document.kind == "unknown":
+            errors += 1
+            continue
         for page_url in document.urls:
             pages.append(normalize_url(page_url))
         if depth < depth_cap:
@@ -312,6 +332,61 @@ def is_login_only(fetched: FetchedPage, final_url: str | None = None) -> bool:
     return probe_html(fetched.body).has_password
 
 
+def _redirect_location(page: FetchedPage) -> str | None:
+    if not 300 <= page.status < 400:
+        return None
+    for key in ("location", "Location"):
+        location = page.headers.get(key)
+        if location:
+            return location
+    return None
+
+
+def _resolve_page(
+    url: str,
+    fetcher: Fetcher,
+    robots: RobotsRules,
+    seed: str,
+    counters: dict,
+) -> FetchedPage | None:
+    chain = [normalize_url(url)]
+    current = url
+    for _ in range(MAX_REDIRECT_HOPS + 1):
+        try:
+            page = fetcher.fetch(current)
+        except OSError:
+            return None
+        if page.chain:
+            for hop in page.chain:
+                normalized = normalize_url(hop)
+                if normalized not in chain:
+                    chain.append(normalized)
+        elif normalize_url(page.url or current) != chain[-1]:
+            chain[-1] = normalize_url(page.url or current)
+        location = _redirect_location(page)
+        if location is None:
+            for hop in chain[1:]:
+                if not in_scope(hop, seed):
+                    counters["out_of_scope"] += 1
+                    return None
+                if not _robots_allowed(robots, hop):
+                    counters["disallowed"] += 1
+                    return None
+            return replace(page, url=chain[-1], chain=tuple(chain))
+        target = normalize_url(urljoin(current, location))
+        if not in_scope(target, seed):
+            counters["out_of_scope"] += 1
+            return None
+        if not _robots_allowed(robots, target):
+            counters["disallowed"] += 1
+            return None
+        if target in chain:
+            break
+        chain.append(target)
+        current = target
+    return None
+
+
 def crawl_seed(
     seed_id: str,
     seed_url: str,
@@ -343,11 +418,13 @@ def crawl_seed(
     sitemaps = [urljoin(robots_url, entry) for entry in robots.sitemaps]
     if not sitemaps:
         sitemaps = [origin + "/sitemap.xml"]
-    scan = collect_sitemap_urls(sitemaps, limited, depth_cap=sitemap_depth)
+    scan = collect_sitemap_urls(
+        sitemaps, limited, depth_cap=sitemap_depth, robots=robots
+    )
 
     candidates: list[str] = []
     seen: set[str] = set()
-    counters = {"duplicates": 0, "out_of_scope": 0}
+    counters = {"duplicates": 0, "out_of_scope": 0, "disallowed": 0}
 
     def offer(url: str) -> None:
         normalized = normalize_url(url)
@@ -365,7 +442,6 @@ def crawl_seed(
         offer(url)
 
     fetched = 0
-    disallowed = 0
     login_only = 0
     js_only = 0
     redirects: list[dict] = []
@@ -377,17 +453,20 @@ def crawl_seed(
     while index < len(candidates):
         url = candidates[index]
         index += 1
-        if not robots.allowed(urlsplit(url).path or "/"):
-            disallowed += 1
+        if not _robots_allowed(robots, url):
+            counters["disallowed"] += 1
             continue
         if fetched >= max_pages:
             break
-        try:
-            page = limited.fetch(url)
-        except OSError:
+        page = _resolve_page(url, limited, robots, seed, counters)
+        if page is None:
             continue
         fetched += 1
         chain = page.chain or (url,)
+        for hop in chain[1:]:
+            normalized = normalize_url(hop)
+            if in_scope(normalized, seed) and _robots_allowed(robots, normalized):
+                seen.add(normalized)
         if len(chain) > 1:
             redirects.append(
                 {"from": chain[0], "to": chain[-1], "hops": len(chain) - 1}
@@ -398,10 +477,12 @@ def crawl_seed(
             login_only += 1
             login_urls.append(final_url)
             continue
+        body = page.body
         if render_limited is not None:
             try:
                 rendered = render_limited.fetch(final_url)
                 wants_render = needs_render(page.body, rendered.body)
+                body = rendered.body
             except OSError:
                 wants_render = needs_render(page.body)
         else:
@@ -409,7 +490,7 @@ def crawl_seed(
         if wants_render:
             js_only += 1
             js_urls.append(final_url)
-        for href in probe_html(page.body).links:
+        for href in probe_html(body).links:
             linked = urljoin(final_url, href)
             if urlsplit(linked).scheme in ("http", "https"):
                 offer(linked)
@@ -417,7 +498,7 @@ def crawl_seed(
     counts = {
         "in_scope": len(seen),
         "fetched": fetched,
-        "disallowed": disallowed,
+        "disallowed": counters["disallowed"],
         "login_only": login_only,
         "js_only": js_only,
         "duplicates": counters["duplicates"],
