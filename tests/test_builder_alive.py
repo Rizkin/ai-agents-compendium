@@ -46,6 +46,28 @@ def test_worktree_flag_as_last_argv_element_matches():
     assert default_builder_alive(task(), argvs=[["bin/build", "--worktree", "/wt/repo-C-01"]])
 
 
+@pytest.mark.parametrize("argv", [
+    ["bin/build", "--worktree", "/wt/C-010"],
+    ["bin/build", "--worktree=/wt/C-010", "--verbose"],
+    ["bin/build", "--worktree", "/wt/repo-C-010"],
+    ["bin/build", "--worktree", "/wt/C-01-2"],
+    ["bin/build", "--worktree", "/wt/C-011"],
+])
+def test_worktree_id_continuation_does_not_match(argv):
+    assert not default_builder_alive(task(), argvs=[argv])
+
+
+@pytest.mark.parametrize("argv", [
+    ["bin/build", "--worktree", "/vault/ai-agents-compendium-lane5-C-01"],
+    ["bin/build", "--worktree=/vault/ai-agents-compendium-lane5-C-01"],
+    ["bin/build", "--worktree", "/vault/lane-clone-C-01"],
+    ["bin/build", "--worktree", "/wt/C-01"],
+    ["bin/build", "--worktree", "/wt/C-01-old"],
+])
+def test_worktree_id_as_trailing_token_matches(argv):
+    assert default_builder_alive(task(), argvs=[argv])
+
+
 def test_other_task_does_not_match():
     assert not default_builder_alive(task(), argvs=[["bin/build", "--task", "C-02"]])
     assert not default_builder_alive(task(), argvs=[["bin/build", "--task=C-02"]])

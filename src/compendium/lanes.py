@@ -707,15 +707,25 @@ def _is_build_argv(argv: list[str]) -> bool:
     return False
 
 
+def _worktree_has_task_id(value: str, task_id: str) -> bool:
+    return (
+        re.search(re.escape(task_id) + r"(?![A-Za-z0-9]|-\d)", value) is not None
+    )
+
+
 def _argv_mentions_task(argv: list[str], task_id: str) -> bool:
     for i, part in enumerate(argv):
         if part == "--task" and i + 1 < len(argv) and argv[i + 1] == task_id:
             return True
         if part == f"--task={task_id}":
             return True
-        if part == "--worktree" and i + 1 < len(argv) and task_id in argv[i + 1]:
+        if part == "--worktree" and i + 1 < len(argv) and _worktree_has_task_id(
+            argv[i + 1], task_id
+        ):
             return True
-        if part.startswith("--worktree=") and task_id in part:
+        if part.startswith("--worktree=") and _worktree_has_task_id(
+            part.removeprefix("--worktree="), task_id
+        ):
             return True
     return False
 
