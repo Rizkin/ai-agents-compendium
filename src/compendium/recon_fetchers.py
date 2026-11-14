@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import urllib.error
 import urllib.request
+from collections.abc import Callable
 
 from .recon import DEFAULT_USER_AGENT, FetchedPage
 
@@ -107,10 +108,31 @@ class PlaywrightFetcher:
         timeout_ms: int = 20_000,
         wait_until: str = "networkidle",
         user_agent: str = DEFAULT_USER_AGENT,
+        guard: Callable[[str], bool] | None = None,
+        pace: Callable[[str], None] | None = None,
     ) -> None:
         self._timeout_ms = timeout_ms
         self._wait_until = wait_until
         self._user_agent = user_agent
+        self._guard = guard
+        self._pace = pace
+
+    def set_request_policy(
+        self,
+        guard: Callable[[str], bool],
+        pace: Callable[[str], None] | None = None,
+    ) -> None:
+        self._guard = guard
+        self._pace = pace
+
+    def _route_request(self, route) -> None:
+        url = route.request.url
+        if self._guard is not None and not self._guard(url):
+            route.abort()
+            return
+        if self._pace is not None:
+            self._pace(url)
+        route.continue_()
 
     def fetch(self, url: str) -> FetchedPage:
         try:
@@ -121,27 +143,33 @@ class PlaywrightFetcher:
             with sync_playwright() as driver:
                 browser = driver.chromium.launch()
                 try:
-                    page = browser.new_page(user_agent=self._user_agent)
-                    response = page.goto(
-                        url,
-                        wait_until=self._wait_until,
-                        timeout=self._timeout_ms,
-                    )
-                    final = page.url
-                    headers = _headers(response.headers) if response else {}
-                    if response is not None and not _is_html(
-                        headers.get("content-type", "")
-                    ):
-                        body = _decode(response.body(), response.headers)
-                    else:
-                        body = page.content()
-                    return FetchedPage(
-                        url=final,
-                        status=response.status if response else 0,
-                        headers=headers,
-                        body=body,
-                        chain=_request_chain(response, url, final),
-                    )
+                    context = browser.new_context(user_agent=self._user_agent)
+                    try:
+                        if self._guard is not None or self._pace is not None:
+                            context.route("**/*", self._route_request)
+                        page = context.new_page()
+                        response = page.goto(
+                            url,
+                            wait_until=self._wait_until,
+                            timeout=self._timeout_ms,
+                        )
+                        final = page.url
+                        headers = _headers(response.headers) if response else {}
+                        if response is not None and not _is_html(
+                            headers.get("content-type", "")
+                        ):
+                            body = _decode(response.body(), response.headers)
+                        else:
+                            body = page.content()
+                        return FetchedPage(
+                            url=final,
+                            status=response.status if response else 0,
+                            headers=headers,
+                            body=body,
+                            chain=_request_chain(response, url, final),
+                        )
+                    finally:
+                        context.close()
                 finally:
                     browser.close()
         except OSError:

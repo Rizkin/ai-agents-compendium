@@ -469,3 +469,354 @@ def test_login_only_detected_from_http_status(status):
     report = crawl_seed("W99", "http://example.invalid/", fetcher, rate_s=0)
     assert report.counts["login_only"] == 1
     assert report.counts["fetched"] == 1
+
+
+def test_crawl_seed_follows_bounded_robots_redirects():
+    origin = "http://example.invalid"
+    fetcher = FakeFetcher(
+        {
+            origin + "/robots.txt": page(
+                origin + "/robots.txt", status=302, location="/robots-alt.txt"
+            ),
+            origin + "/robots-alt.txt": page(
+                origin + "/robots-alt.txt",
+                "User-agent: *\nDisallow: /private/\n",
+                content_type="text/plain",
+            ),
+            origin + "/": page(
+                origin + "/", "<a href='/private/x.html'>x</a><a href='/ok.html'>ok</a>"
+            ),
+            origin + "/private/x.html": page(
+                origin + "/private/x.html", "<p>private</p>"
+            ),
+            origin + "/ok.html": page(origin + "/ok.html", "<p>ok</p>"),
+        }
+    )
+    report = crawl_seed("W99", origin + "/", fetcher, rate_s=0)
+    assert origin + "/private/x.html" not in fetcher.calls
+    assert origin + "/ok.html" in fetcher.calls
+    assert report.counts["disallowed"] == 1
+
+
+def test_crawl_seed_treats_robots_4xx_as_allow_all():
+    origin = "http://example.invalid"
+    fetcher = FakeFetcher(
+        {
+            origin + "/robots.txt": page(
+                origin + "/robots.txt", status=404, content_type="text/plain"
+            ),
+            origin + "/": page(origin + "/", "<p>index</p>"),
+        }
+    )
+    report = crawl_seed("W99", origin + "/", fetcher, rate_s=0)
+    assert origin + "/" in fetcher.calls
+    assert report.counts["fetched"] == 1
+
+
+def test_crawl_seed_fails_closed_on_robots_5xx():
+    origin = "http://example.invalid"
+    fetcher = FakeFetcher(
+        {
+            origin + "/robots.txt": page(
+                origin + "/robots.txt", status=500, content_type="text/plain"
+            ),
+            origin + "/": page(origin + "/", "<p>index</p>"),
+        }
+    )
+    report = crawl_seed("W99", origin + "/", fetcher, rate_s=0)
+    assert origin + "/" not in fetcher.calls
+    assert report.counts["fetched"] == 0
+
+
+def test_crawl_seed_fails_closed_on_robots_network_error():
+    origin = "http://example.invalid"
+
+    class BrokenRobots(FakeFetcher):
+        def fetch(self, url):
+            if url == origin + "/robots.txt":
+                self.calls.append(url)
+                raise OSError("network down")
+            return super().fetch(url)
+
+    fetcher = BrokenRobots({origin + "/": page(origin + "/", "<p>index</p>")})
+    report = crawl_seed("W99", origin + "/", fetcher, rate_s=0)
+    assert origin + "/" not in fetcher.calls
+    assert report.counts["fetched"] == 0
+
+
+def test_collect_sitemap_urls_skips_out_of_scope_child_and_counts_it():
+    origin = "https://example.invalid"
+    other = "https://other.invalid/child.xml"
+    fetcher = FakeFetcher(
+        {
+            origin + "/root.xml": page(
+                origin + "/root.xml",
+                "<sitemapindex><sitemap><loc>/mid.xml</loc></sitemap>"
+                f"<sitemap><loc>{other}</loc></sitemap></sitemapindex>",
+                content_type="application/xml",
+            ),
+            origin + "/mid.xml": page(
+                origin + "/mid.xml",
+                "<urlset><url><loc>/a.html</loc></url></urlset>",
+                content_type="application/xml",
+            ),
+            other: page(
+                other,
+                "<urlset><url><loc>https://other.invalid/z.html</loc></url></urlset>",
+                content_type="application/xml",
+            ),
+        }
+    )
+    scan = collect_sitemap_urls(
+        [origin + "/root.xml"], fetcher, seed_url=origin + "/"
+    )
+    assert other not in fetcher.calls
+    assert scan.out_of_scope == 1
+    assert scan.urls == (origin + "/a.html",)
+
+
+def test_collect_sitemap_urls_follows_sitemap_redirects():
+    origin = "https://example.invalid"
+    fetcher = FakeFetcher(
+        {
+            origin + "/root.xml": page(
+                origin + "/root.xml", status=302, location="/moved.xml"
+            ),
+            origin + "/moved.xml": page(
+                origin + "/moved.xml",
+                "<urlset><url><loc>/a.html</loc></url></urlset>",
+                content_type="application/xml",
+            ),
+        }
+    )
+    scan = collect_sitemap_urls(
+        [origin + "/root.xml"], fetcher, seed_url=origin + "/"
+    )
+    assert origin + "/moved.xml" in fetcher.calls
+    assert scan.urls == (origin + "/a.html",)
+
+
+def test_collect_sitemap_urls_rejects_out_of_scope_redirect_target():
+    origin = "https://example.invalid"
+    target = "https://other.invalid/sitemap.xml"
+    fetcher = FakeFetcher(
+        {
+            origin + "/root.xml": page(
+                origin + "/root.xml", status=302, location=target
+            ),
+            target: page(
+                target,
+                "<urlset><url><loc>https://other.invalid/a.html</loc></url></urlset>",
+                content_type="application/xml",
+            ),
+        }
+    )
+    scan = collect_sitemap_urls(
+        [origin + "/root.xml"], fetcher, seed_url=origin + "/"
+    )
+    assert target not in fetcher.calls
+    assert scan.out_of_scope == 1
+    assert scan.urls == ()
+
+
+def test_collect_sitemap_urls_rejects_disallowed_redirect_target():
+    origin = "https://example.invalid"
+    robots = parse_robots("User-agent: *\nDisallow: /secret.xml\n")
+    fetcher = FakeFetcher(
+        {
+            origin + "/root.xml": page(
+                origin + "/root.xml", status=302, location="/secret.xml"
+            ),
+            origin + "/secret.xml": page(
+                origin + "/secret.xml",
+                "<urlset><url><loc>/a.html</loc></url></urlset>",
+                content_type="application/xml",
+            ),
+        }
+    )
+    scan = collect_sitemap_urls(
+        [origin + "/root.xml"], fetcher, robots=robots, seed_url=origin + "/"
+    )
+    assert origin + "/secret.xml" not in fetcher.calls
+    assert scan.disallowed == 1
+    assert scan.urls == ()
+
+
+def test_crawl_seed_does_not_refetch_redirect_target_already_fetched():
+    origin = "http://example.invalid"
+    fetcher = FakeFetcher(
+        {
+            origin + "/robots.txt": page(
+                origin + "/robots.txt",
+                "User-agent: *\nDisallow:\n",
+                content_type="text/plain",
+            ),
+            origin + "/": page(
+                origin + "/",
+                "<a href='/target.html'>target</a><a href='/start'>start</a>",
+            ),
+            origin + "/target.html": page(origin + "/target.html", "<p>target</p>"),
+            origin + "/start": page(
+                origin + "/start", status=302, location="/target.html"
+            ),
+        }
+    )
+    crawl_seed("W99", origin + "/", fetcher, rate_s=0)
+    assert fetcher.calls.count(origin + "/target.html") == 1
+
+
+def test_crawl_seed_does_not_refetch_redirect_target_still_queued():
+    origin = "http://example.invalid"
+    fetcher = FakeFetcher(
+        {
+            origin + "/robots.txt": page(
+                origin + "/robots.txt",
+                "User-agent: *\nDisallow:\n",
+                content_type="text/plain",
+            ),
+            origin + "/": page(
+                origin + "/",
+                "<a href='/start'>start</a><a href='/target.html'>target</a>",
+            ),
+            origin + "/target.html": page(origin + "/target.html", "<p>target</p>"),
+            origin + "/start": page(
+                origin + "/start", status=302, location="/target.html"
+            ),
+        }
+    )
+    crawl_seed("W99", origin + "/", fetcher, rate_s=0)
+    assert fetcher.calls.count(origin + "/target.html") == 1
+
+
+def test_crawl_seed_ignores_rendered_links_when_render_final_url_is_out_of_scope():
+    origin = "http://example.invalid"
+    static_fetcher = FakeFetcher(
+        {
+            origin + "/robots.txt": page(
+                origin + "/robots.txt",
+                "User-agent: *\nDisallow:\n",
+                content_type="text/plain",
+            ),
+            origin + "/": page(
+                origin + "/", "<div id='app'></div><script>render()</script>"
+            ),
+        }
+    )
+    render_fetcher = FakeFetcher(
+        {
+            origin + "/": page(
+                "https://other.invalid/landing",
+                "<a href='http://example.invalid/evil.html'>evil</a>",
+            ),
+        }
+    )
+    report = crawl_seed(
+        "W99",
+        origin + "/",
+        static_fetcher,
+        rate_s=0,
+        render_fetcher=render_fetcher,
+    )
+    assert origin + "/evil.html" not in static_fetcher.calls
+    assert report.counts["out_of_scope"] >= 1
+
+
+def test_crawl_seed_ignores_rendered_links_when_render_final_url_is_login():
+    origin = "http://example.invalid"
+    static_fetcher = FakeFetcher(
+        {
+            origin + "/robots.txt": page(
+                origin + "/robots.txt",
+                "User-agent: *\nDisallow:\n",
+                content_type="text/plain",
+            ),
+            origin + "/": page(
+                origin + "/", "<div id='app'></div><script>render()</script>"
+            ),
+        }
+    )
+    render_fetcher = FakeFetcher(
+        {
+            origin + "/": page(
+                origin + "/login",
+                "<a href='http://example.invalid/evil.html'>evil</a>",
+            ),
+        }
+    )
+    report = crawl_seed(
+        "W99",
+        origin + "/",
+        static_fetcher,
+        rate_s=0,
+        render_fetcher=render_fetcher,
+    )
+    assert origin + "/evil.html" not in static_fetcher.calls
+    assert report.counts["login_only"] == 1
+
+
+def test_crawl_seed_installs_request_policy_on_policy_aware_fetchers():
+    origin = "http://example.invalid"
+
+    class PolicyFetcher(FakeFetcher):
+        def __init__(self, pages):
+            super().__init__(pages)
+            self.guard = None
+            self.pace = None
+
+        def set_request_policy(self, guard, pace=None):
+            self.guard = guard
+            self.pace = pace
+
+    fetcher = PolicyFetcher(
+        {
+            origin + "/robots.txt": page(
+                origin + "/robots.txt",
+                "User-agent: *\nDisallow: /private/\n",
+                content_type="text/plain",
+            ),
+            origin + "/": page(origin + "/", "<p>index</p>"),
+        }
+    )
+    crawl_seed("W99", origin + "/", fetcher, rate_s=0)
+    assert fetcher.guard is not None
+    assert fetcher.guard(origin + "/ok.html")
+    assert not fetcher.guard(origin + "/private/x.html")
+    assert not fetcher.guard("https://other.invalid/x.html")
+    assert fetcher.pace is not None
+
+
+def test_crawl_seed_fails_closed_on_robots_redirect_loop():
+    origin = "http://example.invalid"
+    fetcher = FakeFetcher(
+        {
+            origin + "/robots.txt": page(
+                origin + "/robots.txt", status=302, location="/robots-b.txt"
+            ),
+            origin + "/robots-b.txt": page(
+                origin + "/robots-b.txt", status=302, location="/robots.txt"
+            ),
+            origin + "/": page(origin + "/", "<p>index</p>"),
+        }
+    )
+    report = crawl_seed("W99", origin + "/", fetcher, rate_s=0)
+    assert origin + "/" not in fetcher.calls
+    assert report.counts["fetched"] == 0
+
+
+def test_collect_sitemap_urls_stops_on_sitemap_redirect_loop():
+    origin = "https://example.invalid"
+    fetcher = FakeFetcher(
+        {
+            origin + "/root.xml": page(
+                origin + "/root.xml", status=302, location="/mid.xml"
+            ),
+            origin + "/mid.xml": page(
+                origin + "/mid.xml", status=302, location="/root.xml"
+            ),
+        }
+    )
+    scan = collect_sitemap_urls(
+        [origin + "/root.xml"], fetcher, seed_url=origin + "/"
+    )
+    assert scan.errors == 1
+    assert scan.urls == ()

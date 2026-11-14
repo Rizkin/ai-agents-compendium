@@ -24,16 +24,59 @@ class _Response:
         return self._body
 
 
+class _Route:
+    def __init__(self, url):
+        self.request = _Request(url)
+        self.aborted = False
+        self.continued = False
+
+    def abort(self):
+        self.aborted = True
+
+    def continue_(self):
+        self.continued = True
+
+
+class _Context:
+    def __init__(self, page, request_urls):
+        self._page = page
+        self._request_urls = request_urls
+        self.handler = None
+        self.dispatched = []
+        self.closed = False
+
+    def route(self, _pattern, handler):
+        self.handler = handler
+
+    def new_page(self):
+        self._page.context = self
+        return self._page
+
+    def dispatch(self):
+        if self.handler is None:
+            return
+        for url in self._request_urls:
+            route = _Route(url)
+            self.handler(route)
+            self.dispatched.append(route)
+
+    def close(self):
+        self.closed = True
+
+
 class _Page:
     def __init__(self, url, response, html="<html></html>", *, fail=None):
         self.url = url
         self._response = response
         self._html = html
         self._fail = fail
+        self.context = None
 
     def goto(self, *_args, **_kwargs):
         if self._fail:
             raise self._fail
+        if self.context is not None:
+            self.context.dispatch()
         return self._response
 
     def content(self):
@@ -41,9 +84,16 @@ class _Page:
 
 
 class _Browser:
-    def __init__(self, page):
+    def __init__(self, page, request_urls=()):
         self._page = page
+        self._request_urls = request_urls
+        self.contexts = []
         self.closed = False
+
+    def new_context(self, **_kwargs):
+        context = _Context(self._page, self._request_urls)
+        self.contexts.append(context)
+        return context
 
     def new_page(self, **_kwargs):
         return self._page
@@ -149,3 +199,29 @@ def test_playwright_fetch_records_every_redirect_hop(monkeypatch):
     install_fake_playwright(monkeypatch, _Browser(page))
     fetched = PlaywrightFetcher().fetch(start)
     assert fetched.chain == (start, mid, final)
+
+
+def test_playwright_fetch_aborts_blocked_requests_and_paces_allowed_ones(monkeypatch):
+    from compendium.recon_fetchers import PlaywrightFetcher
+
+    start = "http://example.invalid/start"
+    asset = "http://example.invalid/app.js"
+    external = "https://other.invalid/track.js"
+    private = "http://example.invalid/private/secret.js"
+    page = _Page(start, _Response(start))
+    browser = _Browser(page, request_urls=(start, asset, external, private))
+    install_fake_playwright(monkeypatch, browser)
+    paced = []
+    fetcher = PlaywrightFetcher()
+    fetcher.set_request_policy(
+        lambda url: url in (start, asset),
+        lambda url: paced.append(url),
+    )
+    fetcher.fetch(start)
+
+    by_url = {route.request.url: route for route in browser.contexts[0].dispatched}
+    assert by_url[start].continued
+    assert by_url[asset].continued
+    assert by_url[external].aborted
+    assert by_url[private].aborted
+    assert paced == [start, asset]

@@ -36,8 +36,11 @@ class Fetcher(Protocol):
 class RobotsRules:
     rules: tuple[tuple[bool, str], ...] = ()
     sitemaps: tuple[str, ...] = ()
+    deny_all: bool = False
 
     def allowed(self, path: str) -> bool:
+        if self.deny_all:
+            return False
         best_length = -1
         decision = True
         for allow, pattern in self.rules:
@@ -61,6 +64,8 @@ class SitemapScan:
     urls: tuple[str, ...]
     visited: tuple[str, ...]
     errors: int
+    out_of_scope: int = 0
+    disallowed: int = 0
 
 
 @dataclass(frozen=True)
@@ -180,25 +185,39 @@ def collect_sitemap_urls(
     *,
     depth_cap: int = DEFAULT_SITEMAP_DEPTH,
     robots: RobotsRules | None = None,
+    seed_url: str | None = None,
 ) -> SitemapScan:
     pages: list[str] = []
     visited: list[str] = []
     errors = 0
-    queue = [(normalize_url(url), 0) for url in sitemap_urls]
+    out_of_scope = 0
+    disallowed = 0
+    normalized = [normalize_url(url) for url in sitemap_urls]
+    scope_seed = (
+        normalize_url(seed_url) if seed_url else (normalized[0] if normalized else "")
+    )
+    queue = [(url, 0) for url in normalized]
     while queue:
         url, depth = queue.pop(0)
         if url in visited or depth > depth_cap:
             continue
         visited.append(url)
+        if not in_scope(url, scope_seed):
+            out_of_scope += 1
+            continue
         if not _robots_allowed(robots, url):
+            disallowed += 1
             continue
-        try:
-            fetched = fetcher.fetch(url)
-        except OSError:
-            errors += 1
-            continue
-        if fetched.status >= 400:
-            errors += 1
+        fetched, reason = _fetch_sitemap_document(
+            url, fetcher, scope_seed, robots, visited
+        )
+        if fetched is None:
+            if reason == "out_of_scope":
+                out_of_scope += 1
+            elif reason == "disallowed":
+                disallowed += 1
+            else:
+                errors += 1
             continue
         document = parse_sitemap(fetched.body, url)
         if document.kind == "unknown":
@@ -209,7 +228,41 @@ def collect_sitemap_urls(
         if depth < depth_cap:
             for child in document.children:
                 queue.append((normalize_url(child), depth + 1))
-    return SitemapScan(tuple(pages), tuple(visited), errors)
+    return SitemapScan(tuple(pages), tuple(visited), errors, out_of_scope, disallowed)
+
+
+def _fetch_sitemap_document(
+    url: str,
+    fetcher: Fetcher,
+    seed: str,
+    robots: RobotsRules | None,
+    visited: list[str],
+) -> tuple[FetchedPage | None, str | None]:
+    current = url
+    seen = [normalize_url(current)]
+    for _ in range(MAX_REDIRECT_HOPS + 1):
+        if not in_scope(current, seed):
+            return None, "out_of_scope"
+        if not _robots_allowed(robots, current):
+            return None, "disallowed"
+        normalized = normalize_url(current)
+        if normalized not in visited:
+            visited.append(normalized)
+        try:
+            page = fetcher.fetch(current)
+        except OSError:
+            return None, "error"
+        location = _redirect_location(page)
+        if location is None:
+            if page.status >= 400 or page.status == 0:
+                return None, "error"
+            return page, None
+        target = normalize_url(urljoin(current, location))
+        if target in seen:
+            return None, "error"
+        seen.append(target)
+        current = target
+    return None, "error"
 
 
 def normalize_url(url: str) -> str:
@@ -300,22 +353,25 @@ def needs_render(
     )
 
 
-class _RateLimitedFetcher:
-    def __init__(
-        self,
-        fetcher: Fetcher,
-        rate_s: float,
-        sleep: Callable[[float], None],
-    ) -> None:
-        self._fetcher = fetcher
+class _RateLimiter:
+    def __init__(self, rate_s: float, sleep: Callable[[float], None]) -> None:
         self._rate_s = rate_s
         self._sleep = sleep
         self._started = False
 
-    def fetch(self, url: str) -> FetchedPage:
+    def pause(self) -> None:
         if self._started and self._rate_s > 0:
             self._sleep(self._rate_s)
         self._started = True
+
+
+class _RateLimitedFetcher:
+    def __init__(self, fetcher: Fetcher, limiter: _RateLimiter) -> None:
+        self._fetcher = fetcher
+        self._limiter = limiter
+
+    def fetch(self, url: str) -> FetchedPage:
+        self._limiter.pause()
         return self._fetcher.fetch(url)
 
 
@@ -342,16 +398,58 @@ def _redirect_location(page: FetchedPage) -> str | None:
     return None
 
 
+def fetch_robots(
+    robots_url: str,
+    fetcher: Fetcher,
+    user_agent: str = DEFAULT_USER_AGENT,
+) -> RobotsRules:
+    current = robots_url
+    seen: set[str] = set()
+    for _ in range(MAX_REDIRECT_HOPS + 1):
+        normalized = normalize_url(current)
+        if normalized in seen:
+            return RobotsRules(deny_all=True)
+        seen.add(normalized)
+        try:
+            page = fetcher.fetch(current)
+        except OSError:
+            return RobotsRules(deny_all=True)
+        if 300 <= page.status < 400:
+            location = _redirect_location(page)
+            if not location:
+                return RobotsRules(deny_all=True)
+            current = normalize_url(urljoin(current, location))
+            continue
+        if page.status >= 500 or page.status == 0:
+            return RobotsRules(deny_all=True)
+        if page.status >= 400:
+            return parse_robots("", user_agent)
+        return parse_robots(page.body, user_agent)
+    return RobotsRules(deny_all=True)
+
+
+def _final_url(page: FetchedPage, fallback: str) -> str:
+    if page.chain:
+        return normalize_url(page.chain[-1])
+    return normalize_url(page.url or fallback)
+
+
 def _resolve_page(
     url: str,
     fetcher: Fetcher,
     robots: RobotsRules,
     seed: str,
     counters: dict,
+    fetched_urls: set[str],
 ) -> FetchedPage | None:
     chain = [normalize_url(url)]
     current = url
     for _ in range(MAX_REDIRECT_HOPS + 1):
+        normalized_current = normalize_url(current)
+        if normalized_current in fetched_urls:
+            counters["duplicates"] += 1
+            return None
+        fetched_urls.add(normalized_current)
         try:
             page = fetcher.fetch(current)
         except OSError:
@@ -361,6 +459,8 @@ def _resolve_page(
                 normalized = normalize_url(hop)
                 if normalized not in chain:
                     chain.append(normalized)
+                if in_scope(normalized, seed) and _robots_allowed(robots, normalized):
+                    fetched_urls.add(normalized)
         elif normalize_url(page.url or current) != chain[-1]:
             chain[-1] = normalize_url(page.url or current)
         location = _redirect_location(page)
@@ -400,31 +500,42 @@ def crawl_seed(
     render_fetcher: Fetcher | None = None,
 ) -> SeedReport:
     seed = normalize_url(seed_url)
-    limited = _RateLimitedFetcher(fetcher, rate_s, sleep)
+    limiter = _RateLimiter(rate_s, sleep)
+    limited = _RateLimitedFetcher(fetcher, limiter)
     render_limited = (
-        _RateLimitedFetcher(render_fetcher, rate_s, sleep) if render_fetcher else None
+        _RateLimitedFetcher(render_fetcher, limiter) if render_fetcher else None
     )
     origin = origin_of(seed)
     robots_url = origin + "/robots.txt"
-    try:
-        robots_fetched = limited.fetch(robots_url)
-    except OSError:
-        robots_fetched = None
-    robots = parse_robots(
-        robots_fetched.body if robots_fetched and robots_fetched.status < 400 else "",
-        user_agent,
-    )
+    robots = fetch_robots(robots_url, limited, user_agent)
+
+    def guard(url: str) -> bool:
+        return in_scope(url, seed) and _robots_allowed(robots, url)
+
+    for candidate_fetcher in (fetcher, render_fetcher):
+        install = getattr(candidate_fetcher, "set_request_policy", None)
+        if install is not None:
+            install(guard, limiter.pause)
 
     sitemaps = [urljoin(robots_url, entry) for entry in robots.sitemaps]
     if not sitemaps:
         sitemaps = [origin + "/sitemap.xml"]
     scan = collect_sitemap_urls(
-        sitemaps, limited, depth_cap=sitemap_depth, robots=robots
+        sitemaps,
+        limited,
+        depth_cap=sitemap_depth,
+        robots=robots,
+        seed_url=seed,
     )
 
     candidates: list[str] = []
     seen: set[str] = set()
-    counters = {"duplicates": 0, "out_of_scope": 0, "disallowed": 0}
+    fetched_urls: set[str] = set()
+    counters = {
+        "duplicates": 0,
+        "out_of_scope": scan.out_of_scope,
+        "disallowed": scan.disallowed,
+    }
 
     def offer(url: str) -> None:
         normalized = normalize_url(url)
@@ -453,12 +564,15 @@ def crawl_seed(
     while index < len(candidates):
         url = candidates[index]
         index += 1
+        if url in fetched_urls:
+            counters["duplicates"] += 1
+            continue
         if not _robots_allowed(robots, url):
             counters["disallowed"] += 1
             continue
         if fetched >= max_pages:
             break
-        page = _resolve_page(url, limited, robots, seed, counters)
+        page = _resolve_page(url, limited, robots, seed, counters, fetched_urls)
         if page is None:
             continue
         fetched += 1
@@ -478,15 +592,28 @@ def crawl_seed(
             login_urls.append(final_url)
             continue
         body = page.body
+        rendered_applied = False
         if render_limited is not None:
             try:
                 rendered = render_limited.fetch(final_url)
-                wants_render = needs_render(page.body, rendered.body)
-                body = rendered.body
             except OSError:
-                wants_render = needs_render(page.body)
-        else:
-            wants_render = needs_render(page.body)
+                rendered = None
+            if rendered is not None:
+                rendered_final = _final_url(rendered, final_url)
+                if not in_scope(rendered_final, seed):
+                    counters["out_of_scope"] += 1
+                elif is_login_only(rendered, rendered_final):
+                    login_only += 1
+                    login_urls.append(rendered_final)
+                    continue
+                else:
+                    body = rendered.body
+                    rendered_applied = True
+        wants_render = (
+            needs_render(page.body, body)
+            if rendered_applied
+            else needs_render(page.body)
+        )
         if wants_render:
             js_only += 1
             js_urls.append(final_url)
