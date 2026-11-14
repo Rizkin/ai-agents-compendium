@@ -209,12 +209,66 @@ def _judge(route, run_result, latency) -> ProbeResult:
     )
 
 
+def _balanced_end(text: str, start: int) -> int:
+    """Index of the closing brace matching text[start] ('{'), or -1; brace- and string-aware."""
+    depth = 0
+    in_str = False
+    escape = False
+    for i in range(start, len(text)):
+        ch = text[i]
+        if in_str:
+            if escape:
+                escape = False
+            elif ch == "\\":
+                escape = True
+            elif ch == '"':
+                in_str = False
+            continue
+        if ch == '"':
+            in_str = True
+        elif ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                return i
+    return -1
+
+
+def _json_spans(text: str) -> list[tuple[int, int]]:
+    """Top-level balanced {...} spans, skipping the inside of earlier spans; an unterminated
+    brace (CLI banner junk) only costs itself, not the spans after it."""
+    spans = []
+    i = 0
+    while i < len(text):
+        if text[i] == "{":
+            end = _balanced_end(text, i)
+            if end == -1:
+                i += 1
+            else:
+                spans.append((i, end))
+                i = end + 1
+        else:
+            i += 1
+    return spans
+
+
+def _extract_json_object(text: str) -> dict | None:
+    """The last balanced {...} in the reply that parses as a JSON object, or None.
+    Route CLIs wrap the JSON in startup banners (headers, permission warnings, box drawing)."""
+    for start, end in reversed(_json_spans(text)):
+        try:
+            parsed = json.loads(text[start : end + 1])
+        except ValueError:
+            continue
+        if isinstance(parsed, dict):
+            return parsed
+    return None
+
+
 def _json_valid(stdout: str) -> bool:
-    try:
-        parsed = json.loads(stdout)
-    except ValueError:
-        return False
-    return isinstance(parsed, dict) and all(key in parsed for key in PROBE_EXPECTED_KEYS)
+    parsed = _extract_json_object(stdout)
+    return parsed is not None and all(key in parsed for key in PROBE_EXPECTED_KEYS)
 
 
 class MonotonicClock:

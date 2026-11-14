@@ -12,6 +12,11 @@ from fakes import FakeClock
 from test_routes_schema import VALID_ENTRY, write_toml
 
 GOOD = '{"status": "ok", "route": "glm"}'
+BANNER = (
+    "codex session header\n"
+    "Ignoring 13 permissions.allow entries in project settings\n"
+    "── opencode box line ──\n"
+)
 SCRIPTS = {
     "good": f"cat > /dev/null\nprintf '%s' '{GOOD}'\n",
     "bad": "cat > /dev/null\nprintf '%s' 'not json at all'\n",
@@ -92,6 +97,44 @@ def test_invalid_json_marked_invalid(tmp_path, cli_bin):
 
 def test_valid_json_missing_expected_keys_is_invalid(tmp_path, cli_bin):
     result = probe(cli_route(tmp_path, "wrongkeys"), SubprocessProbeRunner(), FakeClock(), cwd=tmp_path)
+    assert result.json_valid is False
+
+
+def test_banner_around_json_is_valid(tmp_path):
+    runner = RecordingRunner(RunResult(returncode=0, stdout=f"{BANNER}\n{GOOD}\n"))
+    result = probe(cli_route(tmp_path), runner, FakeClock(), cwd=tmp_path)
+    assert result.json_valid is True
+
+
+def test_json_after_banner_brace_is_valid(tmp_path):
+    banner = "note: config shows {\"stale\": true} banner json\n"
+    runner = RecordingRunner(RunResult(returncode=0, stdout=f"{banner}{GOOD}\n"))
+    result = probe(cli_route(tmp_path), runner, FakeClock(), cwd=tmp_path)
+    assert result.json_valid is True
+
+
+def test_nested_object_reply_is_judged_on_top_level_keys(tmp_path):
+    nested = f'banner\n{{"status": "ok", "route": "glm", "meta": {{"n": 1}}}}\n'
+    runner = RecordingRunner(RunResult(returncode=0, stdout=nested))
+    result = probe(cli_route(tmp_path), runner, FakeClock(), cwd=tmp_path)
+    assert result.json_valid is True
+
+
+def test_prose_only_reply_is_invalid(tmp_path):
+    runner = RecordingRunner(RunResult(returncode=0, stdout=f"{BANNER}no json here at all\n"))
+    result = probe(cli_route(tmp_path), runner, FakeClock(), cwd=tmp_path)
+    assert result.json_valid is False
+
+
+def test_json_array_reply_is_invalid(tmp_path):
+    runner = RecordingRunner(RunResult(returncode=0, stdout='["status", "ok"]\n'))
+    result = probe(cli_route(tmp_path), runner, FakeClock(), cwd=tmp_path)
+    assert result.json_valid is False
+
+
+def test_unterminated_brace_reply_is_invalid(tmp_path):
+    runner = RecordingRunner(RunResult(returncode=0, stdout='{"status": "ok", "route":\n'))
+    result = probe(cli_route(tmp_path), runner, FakeClock(), cwd=tmp_path)
     assert result.json_valid is False
 
 
