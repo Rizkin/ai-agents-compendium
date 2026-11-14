@@ -111,8 +111,8 @@ class RouteState:
     def has_slot(self) -> bool:
         return self.in_flight < self.limit.max_concurrency
 
-    def take_slot(self) -> bool:
-        if not self.slots.acquire(blocking=False):
+    def take_slot(self, timeout: float = 0.0) -> bool:
+        if not self.slots.acquire(blocking=timeout > 0, timeout=timeout or None):
             return False
         self.in_flight += 1
         return True
@@ -174,8 +174,8 @@ class Pool:
             and self.states[name].has_slot()
         ]
 
-    def reserve_slot(self, name: str) -> bool:
-        return self.states[name].take_slot()
+    def reserve_slot(self, name: str, timeout: float = 0.0) -> bool:
+        return self.states[name].take_slot(timeout)
 
     def release_slot(self, name: str) -> None:
         self.states[name].give_slot()

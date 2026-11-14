@@ -605,7 +605,8 @@ def test_escalation_calls_respect_the_route_pause(tmp_path, monkeypatch):
 
     routes_path = make_routes(tmp_path, worker_names=("haiku", "glm"))
     pool_cfg = load_pool_config(make_pool_config(tmp_path, worker_routes=("haiku", "glm")))
-    pool = Pool(load_routes(routes_path), pool_cfg, FakeRouteRunner(clock), clock,
+    pool = Pool(load_routes(routes_path), pool_cfg,
+                FakeRouteRunner(clock, bad_routes=("haiku", "glm")), clock,
                 store=store)
     pool.states["opus"].pause(clock.now() + 10_000.0)
     runner = Runner(store, pool, clock, "s1", status_path=None)

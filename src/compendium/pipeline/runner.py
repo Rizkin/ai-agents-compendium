@@ -23,6 +23,7 @@ from compendium.pipeline.validate import validate
 POLL_INTERVAL_S = 0.05
 PAUSE_WAIT_SLICE_S = 30.0
 DEFAULT_STATUS_INTERVAL_S = 300.0
+ESCALATION_SLOT_WAIT_S = 30.0
 
 
 class Runner:
@@ -183,24 +184,39 @@ class Runner:
                 job.key, f"escalation route unavailable: {refusal}"
             )
             return
-        outcome = self.pool.call_route(
-            route_name, escalation_prompt(job, errors)
-        )
-        if outcome.kind == "quota":
-            self._apply_quota_backoff(route_name, outcome.text, job)
-            return
-        if outcome.kind != "reply":
+        state = self.pool.states[route_name]
+        if state.paused():
             self.store.mark_unresolved(
-                job.key, f"escalation call failed: {'; '.join(outcome.errors)}"
+                job.key,
+                f"escalation route paused until {state.paused_until:.0f}",
             )
             return
-        decision = parse_decision(outcome.output)
-        if decision is None:
+        if not self.pool.reserve_slot(route_name, timeout=ESCALATION_SLOT_WAIT_S):
             self.store.mark_unresolved(
-                job.key, "escalation decision failed schema validation"
+                job.key, "escalation route at capacity"
             )
             return
-        self._apply_decision(job, route_name, decision)
+        try:
+            outcome = self.pool.call_route(
+                route_name, escalation_prompt(job, errors)
+            )
+            if outcome.kind == "quota":
+                self._apply_quota_backoff(route_name, outcome.text, job)
+                return
+            if outcome.kind != "reply":
+                self.store.mark_unresolved(
+                    job.key, f"escalation call failed: {'; '.join(outcome.errors)}"
+                )
+                return
+            decision = parse_decision(outcome.output)
+            if decision is None:
+                self.store.mark_unresolved(
+                    job.key, "escalation decision failed schema validation"
+                )
+                return
+            self._apply_decision(job, route_name, decision)
+        finally:
+            self.pool.release_slot(route_name)
 
     def _apply_decision(self, job, route_name, decision) -> None:
         if isinstance(decision, AcceptFixed):
