@@ -50,6 +50,22 @@
 
 **Consequences.** The one-decision budget is durable across driver restarts because it lives in the note, not in driver memory; a hard-blocked Task stays put until a human edits the note, and gate FAILs on it are ignored by `check_gates` so nothing loops.
 
+## ADR: lane exit safety net — relaunch a doing Task whose builder died
+
+**Status:** accepted (2026-11-14)
+
+**Context.** Confirmed cause of stalled Tasks: a headless Haiku lane (`claude -p`) starts the Tier 2 builder with `run_in_background`, ends its turn and exits rc 0; the builder child dies with the lane session, so the note stays `doing` and nothing ever resumes it. The rc 0 exit looked like success to the driver, which did nothing.
+
+**Decision.**
+
+1. *Headless instruction at launch.* The lane argv gains `--append-system-prompt` (before the slash-command prompt) telling the lane to never use `run_in_background`, run `bin/build` in the foreground, and not end its turn until the Task is merged or blocked; the existing argv and slash-command string are unchanged.
+2. *Long-command headroom in the lane child env only.* `_launch` adds `BASH_DEFAULT_TIMEOUT_MS=3600000` and `BASH_MAX_TIMEOUT_MS=3600000` to the lane env after the secret/prefix stripping; the Opus escalation env does not get them. The variable names are UNVERIFIED — not confirmed against the harness docs.
+3. *Safety net on rc 0 + doing.* `_handle_result` re-reads the note: rc 0, not timed out, status `doing`, and no builder process alive → the Task is queued for relaunch. An injectable `builder_alive(task)` decides liveness; the default scans `/proc/*/cmdline` for an argv containing `bin/build` with `--task <id>` or a `--worktree` value containing the id, and any `/proc` OSError reads as not alive. A live builder means the lane was monitoring — do nothing.
+4. *Durable cap in the note.* The relaunch count is `lane_relaunches:` in the frontmatter (absent = 0, quoted/padded like `escalations`), written via `_update_note` before the relaunch is queued. At most 2 relaunches; the exit with the count already at 2 hard-blocks (`status: blocked`, `blocked_reason: "HARD: lane keeps exiting mid-Task"`, `needs_user: true`, appended record in `escalations/<id>.md` with `hard: true`).
+5. *Relaunches respect the driver's rules.* The pending relaunch list is consumed by `tick` ahead of new ready Tasks, re-reading the note fresh: `needs_user` Tasks are dropped, lane and tier caps and tier refusal apply, and `ready_tasks` still accepts only `todo`. rc 0 + `todo` (stalled), rc ≠ 0 and timeout (Opus budget) paths are unchanged.
+
+**Consequences.** A lane that keeps exiting mid-Task burns at most two rebuilds before a human is paged; the cap survives driver restarts because it lives in the note. The `builder_alive` /proc scan is Linux-only and heuristic — a builder whose argv no longer names `bin/build --task` (e.g. deep inside a grandchild process) reads as dead, costing one extra relaunch.
+
 ## Known limitations (follow-up)
 
 - **(a) Leakscan trusts local remote-tracking refs.** The object enumeration excludes everything reachable from `--remotes=<remote>`. If local remote-tracking refs are stale (a push from another machine or checkout updated the remote without a later `git fetch` here, or refs were pruned), a commit that already reached the remote can be missing from the exclusion set — or, worse, a previously pushed secret-bearing commit can be excluded from the scan by a ref that no longer reflects what the remote actually holds. Mitigation: run `git fetch <remote> --prune` before pushing so the exclusion set matches the remote's true state.
