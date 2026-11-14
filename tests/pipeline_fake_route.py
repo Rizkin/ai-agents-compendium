@@ -11,7 +11,7 @@ INVALID = '{"answer": "bad", "prompt_chars": 0}'
 SEMANTIC = '{"answer": "ok", "prompt_chars": 0}'
 QUOTA = "usage limit reached. plan resets at 03:00"
 ACCEPT = '{"decision": "accept-fixed", "fixed_output": {"answer": "ok", "prompt_chars": 42}}'
-RE_PROMPT = '{"decision": "re-prompt", "change": "@OK@ try the synthetic job again"}'
+RE_PROMPT = '{"decision": "re-prompt", "change": "@RETRY_OK@ try the synthetic job again"}'
 UNRESOLVED = '{"decision": "UNRESOLVED", "reason": "synthetic dead end"}'
 
 
@@ -25,10 +25,11 @@ def record_argv(argv):
     os.close(fd)
 
 
-def bump_concurrency():
+def bump_concurrency(sleep_s=0.0):
     path = os.environ.get("FAKE_CONCURRENCY_FILE")
-    sleep_s = float(os.environ.get("FAKE_SLEEP_S", "0"))
     if not path:
+        if sleep_s:
+            time.sleep(sleep_s)
         return
     import fcntl
 
@@ -78,11 +79,13 @@ def main():
         else:
             print(UNRESOLVED)
         return
-    bump_concurrency()
+    bump_concurrency(float(os.environ.get("FAKE_SLEEP_S", "0")))
     calls = call_number()
     quota_max = int(os.environ.get("FAKE_QUOTA_MAX", "0"))
     if "@QUOTA@" in prompt and calls <= quota_max:
         print(QUOTA)
+    elif "@RETRY_OK@" in prompt:
+        print(VALID % len(prompt))
     elif "@INVALID@" in prompt:
         print(INVALID)
     elif "@SEMANTIC@" in prompt:

@@ -183,6 +183,64 @@ class JobStore:
             )
             self._conn.commit()
 
+    def reprompt(self, key: str, new_prompt: str) -> None:
+        with self._lock:
+            self._conn.execute(
+                "UPDATE jobs SET state = 'queued', prompt = ?, attempts = 0, "
+                "reprompts = reprompts + 1 WHERE key = ?",
+                (new_prompt, key),
+            )
+            self._conn.commit()
+
+    def mark_escalated(self, key: str) -> None:
+        with self._lock:
+            self._conn.execute(
+                "UPDATE jobs SET state = 'escalated', escalations = escalations + 1 "
+                "WHERE key = ?",
+                (key,),
+            )
+            self._conn.commit()
+
+    def mark_unresolved(self, key: str, reason: str) -> None:
+        with self._lock:
+            self._conn.execute(
+                "UPDATE jobs SET state = 'unresolved', errors = ? WHERE key = ?",
+                (reason, key),
+            )
+            self._conn.commit()
+
+    def record_skip(self, key: str, note: str) -> None:
+        with self._lock:
+            self._conn.execute(
+                "UPDATE jobs SET errors = CASE WHEN errors = '' THEN ? "
+                "ELSE errors || '; ' || ? END WHERE key = ?",
+                (note, note, key),
+            )
+            self._conn.commit()
+
+    def job_field(self, key: str, column: str):
+        if column not in {
+            "state", "prompt", "errors", "attempts", "reprompts", "escalations",
+        }:
+            raise ValueError(f"no such column: {column}")
+        with self._lock:
+            row = self._conn.execute(
+                f"SELECT {column} FROM jobs WHERE key = ?", (key,)
+            ).fetchone()
+            return None if row is None else row[0]
+
+    def state(self, key: str):
+        return self.job_field(key, "state")
+
+    def prompt(self, key: str):
+        return self.job_field(key, "prompt")
+
+    def errors(self, key: str):
+        return self.job_field(key, "errors")
+
+    def reprompts(self, key: str) -> int:
+        return self.job_field(key, "reprompts") or 0
+
     def record_failure(self, key: str, route: str, errors) -> None:
         message = "; ".join(errors)
         with self._lock:

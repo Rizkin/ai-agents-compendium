@@ -4,12 +4,19 @@ gate writer."""
 from __future__ import annotations
 
 import json
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from datetime import UTC, datetime
 from pathlib import Path
 
 from compendium.config import gate_path
 from compendium.lanes import parse_reset_time
+from compendium.pipeline.escalation import (
+    MAX_REPROMPTS,
+    AcceptFixed,
+    RePrompt,
+    escalation_prompt,
+    parse_decision,
+)
 from compendium.pipeline.validate import validate
 
 POLL_INTERVAL_S = 0.05
@@ -51,6 +58,9 @@ class Runner:
                     break
                 eligible = self.pool.eligible()
                 if not eligible:
+                    if futures:
+                        self._wait_for_work(futures)
+                        continue
                     if not self.store.has_queued(self.stage, self.sample_only):
                         break
                     self._wait_for_a_route()
@@ -58,6 +68,9 @@ class Runner:
                     continue
                 job = self.store.claim_next(self.stage, self.sample_only)
                 if job is None:
+                    if futures:
+                        self._wait_for_work(futures)
+                        continue
                     break
                 route = eligible[0]
                 self.pool.reserve_slot(route)
@@ -93,6 +106,10 @@ class Runner:
             future.result()
             futures.remove(future)
 
+    def _wait_for_work(self, futures) -> None:
+        wait(futures, return_when=FIRST_COMPLETED)
+        self._reap(futures)
+
     def _worker(self, job, route_name: str) -> None:
         errors = ()
         try:
@@ -118,6 +135,83 @@ class Runner:
 
     def _handle_failure(self, job, route_name, errors) -> None:
         self.store.record_failure(job.key, route_name, errors)
+        if job.attempts >= 1:
+            self._escalate(job, errors)
+            return
+        alternates = self.pool.eligible(exclude={route_name})
+        alt = None
+        for candidate in alternates:
+            if self.pool.reserve_slot(candidate):
+                alt = candidate
+                break
+        if alt is None:
+            self.store.record_skip(job.key, "alternate route skipped: none eligible")
+            self._escalate(job, errors)
+            return
+        try:
+            outcome = self.pool.call_route(alt, job.prompt)
+            if outcome.kind == "quota":
+                self._apply_quota_backoff(alt, outcome.text, job)
+                return
+            if outcome.kind == "reply":
+                alt_errors = validate(job.job_type, outcome.output)
+                if not alt_errors:
+                    self.store.finish(job.key, alt, outcome.output)
+                    return
+                errors = alt_errors
+            else:
+                errors = outcome.errors
+            self.store.record_failure(job.key, alt, errors)
+            self._escalate(job, errors)
+        finally:
+            self.pool.release_slot(alt)
+
+    def _escalate(self, job, errors) -> None:
+        self.store.mark_escalated(job.key)
+        route_name = self.pool.config.escalation_route
+        route = self.pool.routes.get(route_name)
+        refusal = self.pool._refusal_reason(route)
+        if refusal:
+            self.store.mark_unresolved(
+                job.key, f"escalation route unavailable: {refusal}"
+            )
+            return
+        outcome = self.pool.call_route(
+            route_name, escalation_prompt(job, errors)
+        )
+        if outcome.kind == "quota":
+            self._apply_quota_backoff(route_name, outcome.text, job)
+            return
+        if outcome.kind != "reply":
+            self.store.mark_unresolved(
+                job.key, f"escalation call failed: {'; '.join(outcome.errors)}"
+            )
+            return
+        decision = parse_decision(outcome.output)
+        if decision is None:
+            self.store.mark_unresolved(
+                job.key, "escalation decision failed schema validation"
+            )
+            return
+        self._apply_decision(job, route_name, decision)
+
+    def _apply_decision(self, job, route_name, decision) -> None:
+        if isinstance(decision, AcceptFixed):
+            errors = validate(job.job_type, decision.fixed_output)
+            if errors:
+                self.store.mark_unresolved(
+                    job.key,
+                    f"accept-fixed output failed validation: {'; '.join(errors)}",
+                )
+            else:
+                self.store.finish(job.key, route_name, decision.fixed_output)
+        elif isinstance(decision, RePrompt):
+            if job.reprompts >= MAX_REPROMPTS:
+                self.store.mark_unresolved(job.key, "re-prompt budget spent")
+            else:
+                self.store.reprompt(job.key, f"{job.prompt}\n{decision.change}")
+        else:
+            self.store.mark_unresolved(job.key, decision.reason)
 
     def _write_status_if_due(self, force: bool = False) -> None:
         if self.status_path is None:

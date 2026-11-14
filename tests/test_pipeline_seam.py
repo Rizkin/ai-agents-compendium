@@ -8,6 +8,7 @@ import sys
 import time
 from pathlib import Path
 
+import pipeline_fake_route
 import pipeline_fixtures  # noqa: F401  registers the synthetic "synth" validator
 from compendium.lanes import RealClock, RunResult, parse_reset_time
 from compendium.pipeline.queue import JobStore, job_key
@@ -272,8 +273,146 @@ class ScriptedRouteRunner:
         ) == 1:
             return RunResult(returncode=0, stdout="usage limit reached. plan resets at 03:00")
         return RunResult(
-            returncode=0, stdout='{"answer": "ok", "prompt_chars": %d}' % len(prompt)
+            returncode=0,
+            stdout=json.dumps({"answer": "ok", "prompt_chars": len(prompt)}),
         )
+
+
+class FakeRouteRunner:
+    """Marker-driven in-process route boundary: invalid replies from routes in
+    bad_routes, the opus route returns the decision picked by prompt marker."""
+
+    def __init__(self, clock, bad_routes=("haiku",), opus_reply=None):
+        self.clock = clock
+        self.calls = []
+        self.bad_routes = set(bad_routes)
+        self.opus_reply = opus_reply
+
+    def run(self, cmd, cwd, env=None, timeout=None, stdin_text=None):
+        route = "opus" if "--opus" in cmd else ("glm" if "--glm" in cmd else "haiku")
+        self.calls.append({"route": route, "t": self.clock.now(), "prompt": stdin_text})
+        self.clock.sleep(1.0)
+        prompt = stdin_text or ""
+        if route == "opus":
+            stdout = self.opus_reply
+            if stdout is None:
+                if "@OPUS_ACCEPT@" in prompt:
+                    stdout = pipeline_fake_route.ACCEPT
+                elif "@OPUS_REPROMPT@" in prompt:
+                    stdout = pipeline_fake_route.RE_PROMPT
+                else:
+                    stdout = pipeline_fake_route.UNRESOLVED
+            return RunResult(returncode=0, stdout=stdout)
+        if "@RETRY_OK@" in prompt:
+            return RunResult(
+                returncode=0,
+                stdout=json.dumps({"answer": "ok", "prompt_chars": len(prompt)}),
+            )
+        if "@INVALID@" in prompt and route in self.bad_routes:
+            return RunResult(returncode=0, stdout=pipeline_fake_route.INVALID)
+        return RunResult(
+            returncode=0,
+            stdout=json.dumps({"answer": "ok", "prompt_chars": len(prompt)}),
+        )
+
+
+def run_pipeline(store, tmp_path, worker_routes, runner, clock=None, sample=False):
+    from compendium.pipeline.cli import main
+
+    routes = make_routes(tmp_path, worker_names=worker_routes)
+    pool_cfg = make_pool_config(tmp_path, worker_routes=worker_routes)
+    argv = ["run", "--stage", "s1", "--routes", str(routes),
+            "--pool-config", str(pool_cfg)]
+    if sample:
+        argv.append("--sample")
+    exit_code = main(argv, clock=clock or FakeClock(), route_runner=runner)
+    return exit_code
+
+
+def test_invalid_reply_retried_once_on_alternate_route(tmp_path, monkeypatch):
+    monkeypatch.setenv("COMPENDIUM_DATA", str(tmp_path / "data"))
+    store = make_store(tmp_path)
+    key = store.enqueue(stage="s1", job_type="synth", prompt_version="v1",
+                        prompt="@INVALID@ synthetic job", inputs={"n": 1})
+    runner = FakeRouteRunner(FakeClock(), bad_routes=("haiku",))
+    assert run_pipeline(store, tmp_path, ("haiku", "glm"), runner) == 0
+    assert store.counts("s1")["done"] == 1
+    assert store.job_route(key) == "glm"
+    assert store.attempts(key) == 1
+    routes_tried = [c["route"] for c in runner.calls]
+    assert routes_tried == ["haiku", "glm"]
+
+
+def test_two_route_failures_escalate_to_opus_accept_fixed(tmp_path, monkeypatch):
+    monkeypatch.setenv("COMPENDIUM_DATA", str(tmp_path / "data"))
+    store = make_store(tmp_path)
+    key = store.enqueue(stage="s1", job_type="synth", prompt_version="v1",
+                        prompt="@INVALID@ @OPUS_ACCEPT@ synthetic job", inputs={"n": 1})
+    runner = FakeRouteRunner(FakeClock(), bad_routes=("haiku", "glm"))
+    assert run_pipeline(store, tmp_path, ("haiku", "glm"), runner) == 0
+    assert store.counts("s1")["done"] == 1
+    output = json.loads(store.output(key))
+    assert output == {"answer": "ok", "prompt_chars": 42}
+    assert store.attempts(key) == 2
+    assert [c["route"] for c in runner.calls] == ["haiku", "glm", "opus"]
+
+
+def test_opus_re_prompt_decision_requeues_with_stated_change(tmp_path, monkeypatch):
+    monkeypatch.setenv("COMPENDIUM_DATA", str(tmp_path / "data"))
+    store = make_store(tmp_path)
+    key = store.enqueue(stage="s1", job_type="synth", prompt_version="v1",
+                        prompt="@INVALID@ @OPUS_REPROMPT@ synthetic job",
+                        inputs={"n": 1})
+    runner = FakeRouteRunner(
+        FakeClock(), bad_routes=("haiku", "glm"),
+        opus_reply=pipeline_fake_route.RE_PROMPT,
+    )
+    assert run_pipeline(store, tmp_path, ("haiku", "glm"), runner) == 0
+    assert store.counts("s1")["done"] == 1
+    assert "@RETRY_OK@" in store.prompt(key)
+    assert store.reprompts(key) == 1
+    assert store.attempts(key) == 0
+
+
+def test_opus_unresolved_decision_counts_and_gate_fails(tmp_path, monkeypatch):
+    monkeypatch.setenv("COMPENDIUM_DATA", str(tmp_path / "data"))
+    store = make_store(tmp_path)
+    key = store.enqueue(stage="s1", job_type="synth", prompt_version="v1",
+                        prompt="@INVALID@ @OPUS_UNRESOLVED@ synthetic job",
+                        inputs={"n": 1})
+    runner = FakeRouteRunner(FakeClock(), bad_routes=("haiku", "glm"))
+    assert run_pipeline(store, tmp_path, ("haiku", "glm"), runner) == 0
+    counts = store.counts("s1")
+    assert counts["unresolved"] == 1
+    assert store.state(key) == "unresolved"
+    gate = json.loads((tmp_path / "data" / "gates" / "s1.json").read_text())
+    assert gate["status"] == "FAIL"
+    assert gate["counts"]["unresolved"] == 1
+
+
+def test_invalid_decision_schema_becomes_unresolved(tmp_path, monkeypatch):
+    monkeypatch.setenv("COMPENDIUM_DATA", str(tmp_path / "data"))
+    store = make_store(tmp_path)
+    key = store.enqueue(stage="s1", job_type="synth", prompt_version="v1",
+                        prompt="@INVALID@ synthetic job", inputs={"n": 1})
+    runner = FakeRouteRunner(FakeClock(), bad_routes=("haiku", "glm"),
+                             opus_reply='{"decision": "maybe"}')
+    assert run_pipeline(store, tmp_path, ("haiku", "glm"), runner) == 0
+    assert store.state(key) == "unresolved"
+    assert "schema" in store.errors(key)
+
+
+def test_no_alternate_route_skips_retry_and_goes_to_opus(tmp_path, monkeypatch):
+    monkeypatch.setenv("COMPENDIUM_DATA", str(tmp_path / "data"))
+    store = make_store(tmp_path)
+    key = store.enqueue(stage="s1", job_type="synth", prompt_version="v1",
+                        prompt="@INVALID@ @OPUS_ACCEPT@ synthetic job",
+                        inputs={"n": 1})
+    runner = FakeRouteRunner(FakeClock(), bad_routes=("haiku",))
+    assert run_pipeline(store, tmp_path, ("haiku",), runner) == 0
+    assert store.counts("s1")["done"] == 1
+    assert "alternate route skipped" in store.errors(key)
+    assert [c["route"] for c in runner.calls] == ["haiku", "opus"]
 
 
 def test_quota_reply_pauses_route_until_reset_and_other_route_keeps_working(
