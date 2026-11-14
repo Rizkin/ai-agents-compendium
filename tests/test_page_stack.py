@@ -1,3 +1,4 @@
+import pymupdf
 import pypdfium2 as pdfium
 import pytest
 
@@ -19,3 +20,14 @@ def test_sample_pdf_background_reaches_every_edge(tmp_path):
     assert image.getpixel((image.width - 1, 0)) == DARK
     assert image.getpixel((0, image.height - 1)) == DARK
     assert image.getpixel((image.width - 1, image.height - 1)) == DARK
+
+
+@pytest.mark.local
+def test_sample_pdf_has_text_widget(tmp_path):
+    out = tmp_path / "sample.pdf"
+    main([str(out)])
+    doc = pymupdf.open(out)
+    widgets = list(doc[0].widgets())
+    assert len(widgets) == 1
+    assert widgets[0].field_type_string == "Text"
+    assert widgets[0].field_name == "sample_field"
