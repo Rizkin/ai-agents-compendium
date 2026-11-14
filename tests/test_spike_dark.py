@@ -78,6 +78,28 @@ def test_variant_a_difference_probes(tmp_path):
     ]
 
 
+def test_cli_error_paths(tmp_path, capsys):
+    from compendium.spike_dark import main
+
+    pdf = build_book(tmp_path / "book.pdf")
+    regions = write_regions(tmp_path / "regions.json")
+    out = tmp_path / "out.json"
+    missing = write_regions(tmp_path / "missing.json")
+    bad_kind = write_regions(
+        tmp_path / "bad_kind.json",
+        regions=[{"kind": "photo", "page": 0, "bbox": [0.0, 0.0, 10.0, 10.0]}],
+    )
+    outside = write_regions(
+        tmp_path / "outside.json",
+        regions=[{"kind": "text", "page": 0, "bbox": [0.0, 0.0, 1000.0, 10.0]}],
+    )
+    assert main(["--pdf", "no-such.pdf", "--regions", str(missing), "--out", str(out)]) == 1
+    assert main(["--pdf", str(pdf), "--regions", str(bad_kind), "--out", str(out)]) == 2
+    assert main(["--pdf", str(pdf), "--regions", str(outside), "--out", str(out)]) == 2
+    err = capsys.readouterr().err
+    assert "SYNTHETIC" not in err
+
+
 def test_selectable_text_survives_stack(tmp_path):
     metrics = run_spike(tmp_path)
     text, code = metrics["regions"][0], metrics["regions"][1]
