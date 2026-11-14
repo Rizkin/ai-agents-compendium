@@ -1,7 +1,7 @@
 """Unit tests for the C-13 pool internals: token bucket accounting."""
 
-from fakes import FakeClock
 from compendium.pipeline.pool import TokenBucket
+from fakes import FakeClock
 
 
 def test_burst_of_capacity_plus_one_spaces_the_last_call():

@@ -696,8 +696,8 @@ def test_second_runner_does_not_requeue_a_live_runners_job(tmp_path, monkeypatch
     store = make_store(tmp_path)
     live_key = store.enqueue(stage="s1", job_type="synth", prompt_version="v1",
                              prompt="@OK@ live runner job", inputs={"n": 1})
-    other_key = store.enqueue(stage="s1", job_type="synth", prompt_version="v1",
-                              prompt="@OK@ other job", inputs={"n": 2})
+    store.enqueue(stage="s1", job_type="synth", prompt_version="v1",
+                  prompt="@OK@ other job", inputs={"n": 2})
     from compendium.pipeline.cli import main
 
     argv = ["run", "--stage", "s1", "--routes", str(routes),

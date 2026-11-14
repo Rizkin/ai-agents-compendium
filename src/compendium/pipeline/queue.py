@@ -185,7 +185,7 @@ class JobStore:
             )
             params = [stage]
             if dead:
-                query += " OR owner IN (%s)" % ",".join("?" * len(dead))
+                query += " OR owner IN ({})".format(",".join("?" * len(dead)))
                 params += dead
             changed = self._conn.execute(query + ")", params).rowcount
             self._conn.commit()
