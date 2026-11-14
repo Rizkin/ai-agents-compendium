@@ -2,6 +2,8 @@
 
 import json
 
+import pytest
+
 from compendium.spike_anchor import (
     Y_TOLERANCE,
     Anchor,
@@ -171,3 +173,22 @@ def test_cli_report_is_counts_only(tmp_path):
         "misses": [],
     }
     assert "Heading" not in out.read_text()
+
+
+def test_cli_bad_pdf_exits_1(tmp_path):
+    from compendium.spike_anchor import main
+
+    bad = tmp_path / "bad.pdf"
+    bad.write_bytes(b"not a pdf")
+    out = tmp_path / "report.json"
+    rc = main(["--pdf", str(bad), "--book-id", "book-1", "--out", str(out)])
+    assert rc == 1
+    assert not out.exists()
+
+
+def test_cli_missing_args_exit_2():
+    from compendium.spike_anchor import main
+
+    with pytest.raises(SystemExit) as exc:
+        main(["--pdf", "book.pdf"])
+    assert exc.value.code == 2
