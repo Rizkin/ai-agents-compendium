@@ -68,3 +68,20 @@ def test_after_reset_resumes_at_three_lanes(vault):
     driver.tick()
     driver.drain()
     assert len(runner.calls) == 4 + 3
+
+
+def test_usage_limit_restores_note_to_todo_and_relaunches_after_reset(vault):
+    tmp_path, tasks, lanes_root = vault
+    write_task(tasks, "C-01", tier=2)
+    make_lanes(tmp_path, 5)
+    runner = FakeRunner(results=[LIMIT_RESULT, RunResult()])
+    clock = FakeClock(start=T0)
+    driver = make_driver(tmp_path, tasks, lanes_root, runner, clock)
+    driver.tick()
+    driver.drain()
+    assert "status: todo" in (tasks / "C-01.md").read_text()
+    clock.t = RESET + 10
+    driver.tick()
+    driver.drain()
+    assert len(runner.calls) == 2
+    assert runner.calls[1][0][-1] == "/forge next ai-agents-compendium C-01"

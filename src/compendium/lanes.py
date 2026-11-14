@@ -223,6 +223,7 @@ class LaneDriver:
         if result.returncode != 0 and USAGE_LIMIT_RE.search(combined):
             reset = parse_reset_time(combined, self.clock.now())
             if reset is not None:
+                _update_note(task, "todo")
                 self.paused_until = reset
                 self.usage_limit_hit = True
                 return
