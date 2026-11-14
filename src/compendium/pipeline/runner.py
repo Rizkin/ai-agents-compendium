@@ -48,6 +48,7 @@ class Runner:
         self.status_interval_s = status_interval_s
         self.last_status_write: float | None = None
         self.stopped = False
+        self.blocked: str | None = None
         self.run_id = uuid.uuid4().hex
 
     def run(self) -> dict:
@@ -67,6 +68,15 @@ class Runner:
                         self._wait_for_work(futures)
                         continue
                     if not self.store.has_queued(self.stage, self.sample_only):
+                        break
+                    if self._no_route_possible():
+                        self.blocked = (
+                            "no eligible route can run any queued job: "
+                            + "; ".join(
+                                f"{name}: {reason}"
+                                for name, reason in self.pool.refusals.items()
+                            )
+                        )
                         break
                     self._wait_for_a_route()
                     self._write_status_if_due()
@@ -92,7 +102,13 @@ class Runner:
         if not self.stopped:
             self._write_gate()
         self._write_status_if_due(force=True)
-        return {"stopped": self.stopped, "stage": self.stage}
+        return {"stopped": self.stopped, "blocked": self.blocked, "stage": self.stage}
+
+    def _no_route_possible(self) -> bool:
+        worker_routes = self.pool.config.worker_routes
+        if not worker_routes:
+            return False
+        return all(name in self.pool.refusals for name in worker_routes)
 
     def _stop_requested(self) -> bool:
         return self.stop_path is not None and self.stop_path.exists()
