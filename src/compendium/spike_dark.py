@@ -27,6 +27,10 @@ class PdfError(RuntimeError):
     pass
 
 
+class ProbeError(ValueError):
+    pass
+
+
 def _parse_args(argv):
     parser = argparse.ArgumentParser(prog="compendium-spike-dark")
     parser.add_argument("--pdf", required=True)
@@ -282,6 +286,10 @@ def _region_metrics(path, region, scale, requested, probes):
         for px, py in probes:
             col = round((px - x0) * scale)
             row = height - 1 - round((py - y0) * scale)
+            if not (0 <= col < width and 0 <= row < height):
+                raise ProbeError(
+                    f"probe ({px:g},{py:g}) outside the bbox of region kind {region['kind']!r}"
+                )
             sampled.append([px, py, list(pixels[row * width + col])])
         entry = {
             "text_contrast_ratio": (
@@ -360,6 +368,9 @@ def main(argv=None):
         }
     except RegionsError as exc:
         print(f"invalid regions file: {exc}", file=sys.stderr)
+        return 2
+    except ProbeError as exc:
+        print(f"invalid arguments: {exc}", file=sys.stderr)
         return 2
     except PdfError as exc:
         print(f"render or PDF error: {exc}", file=sys.stderr)
