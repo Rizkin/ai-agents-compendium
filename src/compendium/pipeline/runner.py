@@ -83,16 +83,19 @@ class Runner:
                     self._wait_for_a_route()
                     self._write_status_if_due()
                     continue
+                route = eligible[0]
+                if not self.pool.reserve_slot(route):
+                    self._write_status_if_due()
+                    continue
                 job = self.store.claim_next(
                     self.stage, self.sample_only, owner=self.run_id
                 )
                 if job is None:
+                    self.pool.release_slot(route)
                     if futures:
                         self._wait_for_work(futures)
                         continue
                     break
-                route = eligible[0]
-                self.pool.reserve_slot(route)
                 futures.append(executor.submit(self._worker, job, route))
                 self._reap(futures)
                 self._write_status_if_due()

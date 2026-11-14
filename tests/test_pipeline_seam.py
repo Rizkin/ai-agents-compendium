@@ -12,6 +12,7 @@ from pathlib import Path
 import pipeline_fake_route
 import pipeline_fixtures  # noqa: F401  registers the synthetic "synth" validator
 from compendium.lanes import RealClock, RunResult, parse_reset_time
+from compendium.pipeline.pool import Pool
 from compendium.pipeline.queue import JobStore, job_key
 from fakes import FakeClock
 
@@ -932,6 +933,64 @@ def test_run_stops_with_a_clear_status_when_no_route_can_run_queued_jobs(
     assert store.state(key) == "queued"
     gate = json.loads((tmp_path / "data" / "gates" / "s1.json").read_text())
     assert gate["status"] == "FAIL"
+
+
+class RacingPool(Pool):
+    """Dispatch-race stand-in: a worker thread takes the last slot between the
+    eligible() check and reserve_slot(), holds it until the clock passes
+    release_at, then gives it back. The reserve must fail the dispatch."""
+
+    def __init__(self, *args, release_at=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.race_rounds = 1
+        self.release_at = release_at
+        self.racer_error = None
+
+    def reserve_slot(self, name, timeout=0.0):
+        if self.race_rounds > 0:
+            self.race_rounds -= 1
+
+            def grab():
+                try:
+                    self.states[name].take_slot()
+                    while self.clock.now() < self.release_at:
+                        self.clock.sleep(5.0)
+                    self.states[name].give_slot()
+                except BaseException as exc:  # noqa: BLE001 - test race observer
+                    self.racer_error = exc
+
+            threading.Thread(target=grab, daemon=True).start()
+            return False
+        return super().reserve_slot(name, timeout)
+
+
+def test_slot_race_never_runs_a_job_past_the_route_cap(tmp_path, monkeypatch):
+    monkeypatch.setenv("COMPENDIUM_DATA", str(tmp_path / "data"))
+    clock = FakeClock()
+    store = make_store(tmp_path)
+    for n in range(2):
+        store.enqueue(stage="s1", job_type="synth", prompt_version="v1",
+                      prompt=f"@OK@ synthetic job {n}", inputs={"n": n})
+    from compendium.pipeline.pool import load_pool_config
+    from compendium.pipeline.runner import Runner
+    from compendium.routes import load_routes
+
+    routes_path = make_routes(tmp_path, worker_names=("haiku",))
+    pool_cfg = load_pool_config(make_pool_config(
+        tmp_path, worker_routes=("haiku",), max_concurrency=1
+    ))
+    route_runner = FakeRouteRunner(clock)
+    release_at = clock.now() + 50.0
+    pool = RacingPool(load_routes(routes_path), pool_cfg, route_runner, clock,
+                      store=store, release_at=release_at)
+    Runner(store, pool, clock, "s1", status_path=None).run()
+    assert pool.racer_error is None, pool.racer_error
+    assert store.counts("s1")["done"] == 2
+    calls = [c for c in route_runner.calls if c["route"] == "haiku"]
+    assert len(calls) == 2
+    assert all(c["t"] >= release_at for c in calls), (
+        "a job ran while the racing thread held the only slot"
+    )
 
 
 def test_killed_run_resumes_without_loss_or_double_run(tmp_path, monkeypatch):
