@@ -109,6 +109,8 @@ class LaneDriver:
 
     def tick(self) -> None:
         self._check_stop_flag()
+        if not self.stopped:
+            self.check_gates()
         self._reap()
         if not self.stopped and not (
             self.paused_until is not None and self.clock.now() < self.paused_until

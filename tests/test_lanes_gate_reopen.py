@@ -26,6 +26,22 @@ def test_gate_fail_reopens_done_task_and_escalates(vault, data_root):
     assert "retry" in escalation
 
 
+def test_tick_reopens_failed_gate_before_dependent_launches(vault, data_root):
+    tmp_path, tasks, lanes_root = vault
+    write_task(tasks, "C-04", status="done", tier=2, data_gate="C-04")
+    write_gate(data_root, "C-04", {"status": "FAIL", "counts": {"failed": 1}})
+    write_task(tasks, "C-05", status="todo", blocked_by=("C-04",), tier=2)
+    make_lanes(tmp_path, 5)
+    runner = FakeRunner(results=[RunResult(stdout="DECISION: park")])
+    driver = make_driver(tmp_path, tasks, lanes_root, runner, FakeClock())
+    driver.tick()
+    driver.drain()
+    assert not any("/forge next" in call[0][-1] for call in runner.calls)
+    note = (tasks / "C-04.md").read_text()
+    assert "status: parked" in note
+    assert "gate FAIL counts" in note
+
+
 def test_gate_pass_and_missing_gate_leave_done_tasks_alone(vault, data_root):
     tmp_path, tasks, lanes_root = vault
     write_task(tasks, "C-04", status="done", tier=2, data_gate="C-04")
