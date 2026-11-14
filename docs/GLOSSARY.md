@@ -15,3 +15,13 @@ Recon terms used by the C-05 crawl spike and the later crawler.
 - **duplicate URL**: a second or later occurrence of an already-seen normalized URL (fragment removed, host lowercased), from a seed, sitemap or link; counted and fetched once.
 - **triage unit**: an estimate of GLM Lite triage load, counted as one unit per 25 in-scope pages (rounded up). The 25-page assumption is an ESTIMATE, not a measured batch size.
 - **politeness rate**: the fixed minimum delay the CLI sleeps between HTTP requests, and the reason the spike never bursts a host.
+
+Theme and block terms used by the C-40 renderer (`compendium.render`).
+
+- **palette token**: one of the eight named colours in `compendium.render.theme.PALETTE`; templates use tokens and never a hard-coded hex value. The tokens: background `#0B1020`, panels `#192339`, text `#F4F7FF`, supporting `#B9C5D9`, lime `#C7FF38`, cyan `#38DBFF`, coral `#FF668A`, violet `#B99AFF`.
+- **lime rule**: lime marks the one dominant next action a page may carry; no block template uses it, so a block page holds at most one lime element.
+- **block**: one boxed content unit on a page, built from a block type, a body, and the extra fields its type requires.
+- **block type**: one of nine: `ORIGINAL` (carries book and page), `ADDED`, `DELTA`, `CURRENT STATE` (carries URL and date), `WEB SUPPLEMENT` (carries URLs), `DATED`, `PARTIAL`, `UNVERIFIED`, `UNRESOLVED`. `ADDED`, `DELTA`, `DATED`, `PARTIAL`, `UNVERIFIED` and `UNRESOLVED` carry body plus type label only.
+- **block template**: the per-type label, border shape and accent token in `compendium.render.templates`. The shape differs per type so blocks stay distinguishable when the page is printed in grayscale; the label is the type name itself.
+- **accent**: the palette token a template draws its border and label with: supporting for `ORIGINAL` and `DATED`, violet for `ADDED` and `DELTA` (mechanisms), cyan for `CURRENT STATE` and `WEB SUPPLEMENT` (navigation), coral for `PARTIAL`, `UNVERIFIED` and `UNRESOLVED` (errors and blockers).
+- **meta line**: the supporting-coloured line under a block body that carries its required fields: `book, page` for `ORIGINAL`, URL and date for `CURRENT STATE`, each URL for `WEB SUPPLEMENT`.

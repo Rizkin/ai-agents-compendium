@@ -18,3 +18,6 @@ gates/
 output/
 jobs.sqlite
 jobs.sqlite-*
+
+# The render source package is code, not a data output tree.
+!src/compendium/render/
