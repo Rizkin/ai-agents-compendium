@@ -39,3 +39,34 @@ def test_baseline_contrast_matches_literals(tmp_path):
     assert code["baseline"]["text_contrast_ratio"] == pytest.approx(18.10, abs=CONTRAST_TOL)
     assert metrics["regions"][2]["baseline"]["text_contrast_ratio"] is None
     assert metrics["regions"][3]["baseline"]["text_contrast_ratio"] is None
+
+
+def test_variant_a_difference_probes(tmp_path):
+    from compendium.spike_dark import main
+
+    pdf = build_book(tmp_path / "book.pdf")
+    regions = write_regions(tmp_path / "regions.json")
+    out = tmp_path / "metrics.json"
+    rc = main(
+        [
+            "--pdf",
+            str(pdf),
+            "--regions",
+            str(regions),
+            "--out",
+            str(out),
+            "--variant",
+            "a",
+            "--probe",
+            "20,36",
+            "--probe",
+            "56,20",
+        ]
+    )
+    assert rc == 0
+    metrics = json.loads(out.read_text())
+    raster = metrics["regions"][2]
+    assert raster["variants"]["a"]["probes"] == [
+        [20.0, 36.0, [0, 0, 0]],
+        [56.0, 20.0, [0, 255, 255]],
+    ]

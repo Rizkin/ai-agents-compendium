@@ -49,6 +49,7 @@ def _parse_args(argv):
         except ValueError:
             return None
         probes.append((x, y))
+    args.probe = probes
     return args
 
 
@@ -192,15 +193,45 @@ def _open_doc(path):
         raise PdfError(f"cannot open PDF: {type(exc).__name__}") from exc
 
 
-def _region_metrics(path, region, scale):
+def _region_metrics(path, region, scale, requested, probes):
+    bbox = region["bbox"]
+    x0, y0, x1, y1 = bbox
+    variants = {}
+    for name, steps in requested:
+        layers = []
+        if "a" in steps:
+            layers.append((x0, y0, x1, y1, WHITE, "Difference"))
+        pixels, width, height = _render(path, region["page"], bbox, scale, layers)
+        sampled = []
+        for px, py in probes:
+            col = round((px - x0) * scale)
+            row = height - 1 - round((py - y0) * scale)
+            sampled.append([px, py, list(pixels[row * width + col])])
+        variants[name] = {"probes": sampled}
     return {
         "kind": region["kind"],
         "page": region["page"],
-        "bbox": region["bbox"],
+        "bbox": bbox,
         "figure_boxes": [],
         "baseline": _baseline(path, region, scale),
-        "variants": {},
+        "variants": variants,
     }
+
+
+VARIANT_STEPS = {
+    "invert": ("a", "c"),
+    "keep_light": ("a", "b", "c"),
+}
+
+
+STEP_ONLY = {"a": ("a",), "ab": ("a", "ab")}
+
+
+def _variant_request(name):
+    if name == "all":
+        return [("invert", VARIANT_STEPS["invert"]), ("keep_light", VARIANT_STEPS["keep_light"])]
+    steps = STEP_ONLY.get(name) or VARIANT_STEPS[name]
+    return [(name, steps)]
 
 
 def main(argv=None):
@@ -214,12 +245,16 @@ def main(argv=None):
         finally:
             doc.close()
         book, regions, missing = _load_regions(args.regions, page_sizes)
+        requested = _variant_request(args.variant)
         metrics = {
             "schema": SCHEMA,
             "book": book,
             "navy": list(NAVY),
             "regions": [
-                _region_metrics(args.pdf, region, args.scale) for region in regions
+                _region_metrics(
+                    args.pdf, region, args.scale, requested, args.probe
+                )
+                for region in regions
             ],
             "missing_kinds": missing,
         }
