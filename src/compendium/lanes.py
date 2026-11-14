@@ -75,6 +75,7 @@ class LaneDriver:
         tier_caps: dict[int, int] | None = None,
         task_timeout_s: float = DEFAULT_TASK_TIMEOUT_S,
         nvm_bin: str | None = None,
+        status_interval_s: float = 300.0,
     ):
         self.tasks_dir = Path(tasks_dir)
         self.vault_dir = Path(vault_dir)
@@ -92,6 +93,8 @@ class LaneDriver:
         self.paused_until: float | None = None
         self.usage_limit_hit = False
         self.stopped = False
+        self.status_interval_s = status_interval_s
+        self.last_status_write: float | None = None
 
     def lane_dir(self, n: int) -> Path:
         return self.lanes_root / f"{self.repo_name}-lane{n}"
@@ -105,23 +108,50 @@ class LaneDriver:
         )
 
     def tick(self) -> None:
+        self._check_stop_flag()
         self._reap()
+        if not self.stopped and not (
+            self.paused_until is not None and self.clock.now() < self.paused_until
+        ):
+            for task in ready_tasks(self.tasks_dir):
+                if len(self.lanes) >= self.max_concurrent():
+                    break
+                if task.tier not in self.tier_caps:
+                    self.refusals.append(
+                        f"{task.id}: tier {task.tier} refused "
+                        "(builders run at tier 2 or 3 only)"
+                    )
+                    continue
+                if self.tier_running(task.tier) >= self.tier_caps[task.tier]:
+                    continue
+                self._launch(task)
+        self._write_status_if_due()
+
+    def _check_stop_flag(self) -> None:
+        if (self.vault_dir / "lanes" / STOP_FLAG).exists():
+            self.stopped = True
+
+    def snapshot_lines(self) -> list[str]:
+        lines = [f"lanes busy: {len(self.lanes)}/{self.max_concurrent()}"]
         if self.stopped:
+            lines.append("stopped: draining")
+        if self.paused_until is not None:
+            lines.append(f"paused until: {self.paused_until:.0f}")
+        for n, lane in sorted(self.lanes.items()):
+            lines.append(f"lane{n}: {lane.task.id} (tier {lane.task.tier}) running")
+        lines += [f"refused: {r}" for r in self.refusals]
+        return lines
+
+    def _write_status_if_due(self) -> None:
+        now = self.clock.now()
+        if self.last_status_write is not None and now - self.last_status_write < self.status_interval_s:
             return
-        if self.paused_until is not None and self.clock.now() < self.paused_until:
-            return
-        for task in ready_tasks(self.tasks_dir):
-            if len(self.lanes) >= self.max_concurrent():
-                break
-            if task.tier not in self.tier_caps:
-                self.refusals.append(
-                    f"{task.id}: tier {task.tier} refused "
-                    "(builders run at tier 2 or 3 only)"
-                )
-                continue
-            if self.tier_running(task.tier) >= self.tier_caps[task.tier]:
-                continue
-            self._launch(task)
+        status_dir = self.vault_dir / "lanes"
+        status_dir.mkdir(parents=True, exist_ok=True)
+        (status_dir / STATUS_FILE).write_text(
+            "\n".join(self.snapshot_lines()) + "\n"
+        )
+        self.last_status_write = now
 
     def drain(self) -> None:
         while self.lanes:
@@ -231,6 +261,8 @@ class LaneDriver:
 
 DECISIONS = ("retry", "re-tier", "split", "re-spec", "park")
 ESCALATION_TIMEOUT_S = 1800.0
+STOP_FLAG = "_stop"
+STATUS_FILE = "_status.md"
 OPPOSITE_TIER = {2: 3, 3: 2}
 USAGE_LIMIT_RE = re.compile(r"usage limit", re.IGNORECASE)
 RESET_TIME_RE = re.compile(r"resets?\s+(?:at\s+)?(\d{1,2}):(\d{2})", re.IGNORECASE)
@@ -357,3 +389,89 @@ def ready_tasks(tasks_dir: Path) -> list[Task]:
         if deps_ok and gate_passes(task):
             ready.append(task)
     return ready
+
+
+class RealClock:
+    def now(self) -> float:
+        import time
+
+        return time.time()
+
+    def sleep(self, seconds: float) -> None:
+        import time
+
+        time.sleep(seconds)
+
+
+def discover_nvm_bin() -> str | None:
+    versions = Path.home() / ".nvm" / "versions" / "node"
+    bins = sorted(versions.glob("*/bin"))
+    return str(bins[-1]) if bins else None
+
+
+def _default_vault() -> Path | None:
+    import os
+
+    raw = os.environ.get("COMPENDIUM_VAULT")
+    return Path(raw).expanduser() if raw else None
+
+
+def main(argv: list[str] | None = None) -> int:
+    import argparse
+    import sys
+
+    parser = argparse.ArgumentParser(prog="lanes")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    for name in ("start", "check-gates"):
+        p = sub.add_parser(name)
+        p.add_argument("--tasks-dir")
+        p.add_argument("--vault", default=None)
+        p.add_argument("--lanes-root")
+        p.add_argument("--nvm-bin", default=None)
+    sub.add_parser("stop").add_argument("--vault", default=None)
+    sub.add_parser("status").add_argument("--vault", default=None)
+
+    args = parser.parse_args(argv)
+    vault = Path(args.vault).expanduser() if args.vault else _default_vault()
+    if vault is None:
+        print("error: --vault or COMPENDIUM_VAULT required", file=sys.stderr)
+        return 2
+
+    if args.command == "stop":
+        flag_dir = vault / "lanes"
+        flag_dir.mkdir(parents=True, exist_ok=True)
+        (flag_dir / STOP_FLAG).write_text("")
+        return 0
+
+    if args.command == "status":
+        status = vault / "lanes" / STATUS_FILE
+        print(status.read_text() if status.exists() else "no driver state")
+        return 0
+
+    tasks_dir = (
+        Path(args.tasks_dir).expanduser() if args.tasks_dir else vault / "tasks"
+    )
+    lanes_root = (
+        Path(args.lanes_root).expanduser()
+        if args.lanes_root
+        else Path.home() / "projects"
+    )
+    driver = LaneDriver(
+        tasks_dir=tasks_dir,
+        vault_dir=vault,
+        lanes_root=lanes_root,
+        runner=SubprocessRunner(),
+        clock=RealClock(),
+        nvm_bin=args.nvm_bin or discover_nvm_bin(),
+    )
+    if args.command == "check-gates":
+        for task_id in driver.check_gates():
+            print(f"reopened: {task_id}")
+        return 0
+
+    while True:
+        driver.tick()
+        if driver.stopped and not driver.lanes:
+            return 0
+        driver.clock.sleep(30)

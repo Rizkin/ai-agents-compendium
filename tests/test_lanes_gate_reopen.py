@@ -1,7 +1,6 @@
 from compendium.lanes import RunResult
 from conftest import write_gate, write_task
 from fakes import FakeClock, FakeRunner, make_driver
-
 from test_lanes_driver import make_lanes
 
 
