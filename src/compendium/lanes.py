@@ -237,9 +237,9 @@ class LaneDriver:
         """Reopen done Tasks whose gate file now reports FAIL."""
         reopened = []
         for task in load_tasks(self.tasks_dir):
-            if task.status != "done" or task.data_gate is None:
+            if task.status != "done" or not task.data_gate:
                 continue
-            gate = read_gate(task.data_gate)
+            gate = read_gate(task.id)
             if gate.status != "FAIL":
                 continue
             self._reopen_with_gate(task, gate)
