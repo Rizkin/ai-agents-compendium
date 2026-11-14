@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
 import re
+import signal
 import subprocess
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -36,21 +38,25 @@ class RunResult:
 
 class SubprocessRunner:
     def run(self, cmd, cwd, env=None, timeout=None) -> RunResult:
+        proc = subprocess.Popen(
+            cmd,
+            cwd=cwd,
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            start_new_session=True,
+        )
         try:
-            out = subprocess.run(
-                cmd,
-                cwd=cwd,
-                env=env,
-                timeout=timeout,
-                capture_output=True,
-                text=True,
-                check=False,
+            stdout, stderr = proc.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(proc.pid, signal.SIGKILL)
+            stdout, stderr = proc.communicate()
+            return RunResult(
+                returncode=124, stdout=stdout or "", stderr=stderr or "", timed_out=True
             )
-            return RunResult(out.returncode, out.stdout, out.stderr)
-        except subprocess.TimeoutExpired as exc:
-            stdout = (exc.stdout or "") if isinstance(exc.stdout, str) else ""
-            stderr = (exc.stderr or "") if isinstance(exc.stderr, str) else ""
-            return RunResult(returncode=124, stdout=stdout, stderr=stderr, timed_out=True)
+        return RunResult(proc.returncode, stdout, stderr)
 
 
 LANE_COMMAND = ("claude", "-p", "--model", "haiku", "--permission-mode", "auto")
