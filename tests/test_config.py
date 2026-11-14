@@ -1,7 +1,7 @@
 import json
 from pathlib import Path
 
-from compendium.config import data_root, gate_path, read_gate
+from compendium.config import data_root, gate_file_status, gate_path, read_gate
 from conftest import write_gate
 
 
@@ -56,3 +56,16 @@ def test_read_gate_missing_or_unreadable_is_fail(data_root):
     assert read_gate("C-99").status == "FAIL"
     (data_root / "gates" / "C-98.json").write_text("{not json")
     assert read_gate("C-98").status == "FAIL"
+
+
+def test_gate_file_status_missing_or_malformed_is_none(data_root):
+    assert gate_file_status("C-99") is None
+    (data_root / "gates" / "C-98.json").write_text("{not json")
+    assert gate_file_status("C-98") is None
+
+
+def test_gate_file_status_returns_parsed_status(data_root):
+    write_gate(data_root, "C-07", {"status": "PASS", "counts": {}})
+    assert gate_file_status("C-07") == "PASS"
+    write_gate(data_root, "C-08", {"status": "FAIL", "counts": {}})
+    assert gate_file_status("C-08") == "FAIL"
