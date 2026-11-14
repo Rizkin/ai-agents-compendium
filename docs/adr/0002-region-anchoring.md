@@ -1,6 +1,6 @@
 # ADR 0002: Region anchoring
 
-Status: accepted (C-04 spike). Scope: this spike branch; later Tasks that cut regions.
+Status: accepted, pass rule NOT met (C-04 spike). Scope: later Tasks that cut regions.
 
 ## Decision
 
@@ -32,6 +32,29 @@ Anchor outline leaves with pypdf for the bookmark tree and pdfplumber for text l
 
 `no_text_match` (title not found near the target page) and `page_out_of_range` (bookmark target outside the document). Misses are never dropped and never counted as hits.
 
+## Real-book proof run (local, read-only originals, counts only)
+
+Pass rule: at least 98% of outline leaves anchored per book. Result: not met on any of the six books.
+
+| book | leaves | anchored | hit rate | misses, title found >3 pages from target | misses, title not found in document |
+|---|---|---|---|---|---|
+| 1 | 22 | 18 | 82% | 0 | 4 |
+| 2 | 190 | 175 | 92% | 15 | 0 |
+| 3 | 178 | 165 | 93% | 5 | 8 |
+| 4 | 380 | 326 | 86% | 2 (plus 1 within 3 pages) | 51 |
+| 5 | 168 | 134 | 80% | 31 | 3 |
+| 6 | 214 | 186 | 87% | 10 | 18 |
+
+Causes, as counted by a local diagnostic that is not in git: most misses are either bookmark targets that point more than one page away from the printed heading (the matcher only looks one page either side), or titles that do not appear in the extracted text at all. No leaf was guessed: every miss is listed with its reason code.
+
+## Decision
+
+Outline anchoring alone does not meet the pass rule, so no later Task may treat the outline as the sole source of region starts. The following are carried forward:
+- Misses go to the fallback (font-based heading detection, then page-level cuts) for that book. The fallback is UNVERIFIED on real books: the spike built it only for books with no outline, and it has not been measured on real text.
+- Widening the match window beyond one page, and searching the whole document for a title, may recover the far-target misses. Not tested. Any widening must keep the 0.9 ratio and must not match chrome.
+- Titles missing from extracted text (book 4 in particular) need a text-extraction check before any matcher change. UNVERIFIED.
+- Follow-up for C-10 (region table): each book's disposition records its method (outline, font, page) and its misses.
+
 ## Verification limits
 
-Synthetic fixtures only (invented titles); no real-book PDFs were touched. Counts above are synthetic counts. Real-book hit rates are UNVERIFIED and belong to the local proof run.
+Synthetic fixtures only for the seam tests (invented titles). The real-book table above is the local proof run, counts only; it is not reproducible from git because the source PDFs are not in the repo.
