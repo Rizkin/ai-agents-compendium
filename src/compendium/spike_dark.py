@@ -104,7 +104,7 @@ def _check_region(item):
 
 
 def _rect(left, bottom, right, top, fill, blend=None):
-    obj = C.FPDFPageObj_CreateNewRect(left, bottom, right, top)
+    obj = C.FPDFPageObj_CreateNewRect(left, bottom, right - left, top - bottom)
     C.FPDFPageObj_SetFillColor(obj, fill[0], fill[1], fill[2], 255)
     C.FPDFPath_SetDrawMode(obj, C.FPDF_FILLMODE_WINDING, False)
     if blend is not None:
