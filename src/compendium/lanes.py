@@ -229,7 +229,7 @@ class LaneDriver:
             return
         issue = "timed out" if result.timed_out else "lane failed"
         session_log = (result.stdout + "\n" + result.stderr).strip()[-4000:]
-        self._escalate(task, issue, f"Session log (tail):\n{session_log}")
+        self._escalate(task, issue, f"Session log (tail):\n{session_log}", lane_rc=result.returncode)
 
     def check_gates(self) -> list[str]:
         """Reopen done Tasks whose gate file now reports FAIL."""
@@ -249,7 +249,7 @@ class LaneDriver:
         _update_note(task, "blocked", counts_line=f"gate FAIL counts: {counts}")
         self._escalate(task, "gate FAIL", f"Gate file:\nstatus: FAIL\ncounts: {counts}")
 
-    def _escalate(self, task: Task, issue: str, evidence: str) -> str:
+    def _escalate(self, task: Task, issue: str, evidence: str, lane_rc: int | None = None) -> str:
         prompt = (
             f"Task {task.id} {issue} in a build lane.\n"
             f"Task note:\n{task.path.read_text()}\n"
@@ -268,20 +268,29 @@ class LaneDriver:
             reply = RunResult(returncode=127, stderr=f"escalation failed: {exc}")
         decision = parse_decision(reply.stdout)
         effect = apply_decision(task, decision)
-        self._write_escalation(task, issue, decision, effect, reply)
+        self._write_escalation(task, issue, decision, effect, reply, lane_rc)
         return decision
 
     def _write_escalation(
-        self, task: Task, issue: str, decision: str, effect: str, reply: RunResult
+        self,
+        task: Task,
+        issue: str,
+        decision: str | None,
+        effect: str,
+        reply: RunResult,
+        lane_rc: int | None = None,
     ) -> None:
         escalations = self.vault_dir / "escalations"
         escalations.mkdir(parents=True, exist_ok=True)
         shown = decision if decision else "UNPARSEABLE"
+        rc_part = f" (lane rc={lane_rc})" if lane_rc is not None else ""
         lines = [
-            f"issue: {task.id} {issue} (rc={reply.returncode})",
-            f"decision: {shown} (Opus)",
-            f"effect: {effect}",
+            f"issue: {task.id} {issue}{rc_part}",
+            f"decision: {shown} (Opus rc={reply.returncode})",
         ]
+        if decision == "park" or decision is None:
+            lines.append(f"reason: {parse_decision_reason(reply.stdout)}")
+        lines.append(f"effect: {effect}")
         (escalations / f"{task.id}.md").write_text("\n".join(lines) + "\n")
 
 
@@ -332,6 +341,17 @@ def parse_decision(stdout: str) -> str | None:
         word = match.group(1).lower()
         return word if word in DECISIONS else None
     return None
+
+
+def parse_decision_reason(stdout: str) -> str:
+    for line in stdout.splitlines():
+        if not line.strip():
+            continue
+        match = DECISION_LINE_RE.match(line)
+        if not match:
+            return "unparseable"
+        return match.group(1).lower()
+    return "unparseable"
 
 
 def _update_note(

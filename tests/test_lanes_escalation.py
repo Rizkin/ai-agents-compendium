@@ -132,3 +132,56 @@ def test_success_does_not_escalate(one_task):
     driver.drain()
     assert len(runner.calls) == 1
     assert not (tmp_path / "escalations").exists()
+
+
+def test_escalation_records_lane_rc_and_opus_rc_separately(one_task):
+    tmp_path, tasks, lanes_root = one_task
+    runner = FakeRunner(
+        results=[
+            RunResult(returncode=3, stdout="", stderr="boom"),
+            RunResult(stdout="DECISION: park"),
+        ]
+    )
+    driver = make_driver(tmp_path, tasks, lanes_root, runner, FakeClock())
+    driver.tick()
+    driver.drain()
+    escalation = (tmp_path / "escalations" / "C-01.md").read_text()
+    assert "lane rc=3" in escalation
+    assert "Opus rc=0" in escalation
+    assert "(rc=" not in escalation
+
+
+def test_park_escalation_records_reason(one_task):
+    tmp_path, tasks, lanes_root = one_task
+    runner = FakeRunner(
+        results=[RunResult(returncode=1), RunResult(stdout="DECISION: park")]
+    )
+    driver = make_driver(tmp_path, tasks, lanes_root, runner, FakeClock())
+    driver.tick()
+    driver.drain()
+    escalation = (tmp_path / "escalations" / "C-01.md").read_text()
+    assert "reason: park" in escalation
+    assert "status: parked" in (tasks / "C-01.md").read_text()
+
+
+def test_park_reason_is_unparseable_when_reply_has_no_decision(one_task):
+    tmp_path, tasks, lanes_root = one_task
+    runner = FakeRunner(results=[RunResult(returncode=1), RunResult(stdout="42")])
+    driver = make_driver(tmp_path, tasks, lanes_root, runner, FakeClock())
+    driver.tick()
+    driver.drain()
+    escalation = (tmp_path / "escalations" / "C-01.md").read_text()
+    assert "reason: unparseable" in escalation
+
+
+def test_park_reason_keeps_parsed_off_list_word(one_task):
+    tmp_path, tasks, lanes_root = one_task
+    runner = FakeRunner(
+        results=[RunResult(returncode=1), RunResult(stdout="DECISION: pause")]
+    )
+    driver = make_driver(tmp_path, tasks, lanes_root, runner, FakeClock())
+    driver.tick()
+    driver.drain()
+    escalation = (tmp_path / "escalations" / "C-01.md").read_text()
+    assert "reason: pause" in escalation
+    assert "status: parked" in (tasks / "C-01.md").read_text()
