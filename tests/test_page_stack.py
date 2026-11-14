@@ -102,7 +102,7 @@ def test_sample_pdf_embeds_fonts_and_diagram_label(tmp_path):
     if not page_stack.HEADING_FONT_CANDIDATES[0][0].exists():
         pytest.skip("Inter not installed on this host; heading falls back to DejaVu Sans")
     assert any("Inter" in name for name in names), names
-    assert any("JetBrains" in name or "DejaVu" in name for name in names), names
+    assert any("DejaVuSansMono" in name for name in names), names
     doc.close()
 
 

@@ -40,9 +40,12 @@ content is synthetic; the spike only needs to prove the stack mechanics.
 
 ## Addendum: fonts and Graphviz (2026-11-14, fix round 1)
 
-- **Fonts**: JetBrains Mono (system TTF, `DejaVu Sans Mono` fallback when the
-  JetBrains file is missing) is wired through CSS `@font-face` with a base64
-  data URL; Chromium embeds it as a named Type0 font. Inter only exists here
+- **Fonts**: the printed PDF embeds `DejaVu Sans Mono` (a named Type0 font),
+  not JetBrains Mono. JetBrains Mono is declared through CSS `@font-face` with
+  a base64 data URL and set on `body`, but it does not reach the `<pre>` block
+  in the printed PDF. The spec allows DejaVu as the fallback, so DejaVu is
+  accepted for this spike; embedding JetBrains Mono through a bundled
+  `@font-face` file is deferred to C-40. Inter only exists here
   as CFF-outline OTF, and Chromium's print path degrades CFF fonts to unnamed
   Type3 — unusable for a font-name check. Inter is therefore stamped onto the
   printed page with PyMuPDF `insert_font(fontfile=...)` +
