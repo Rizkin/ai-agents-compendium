@@ -30,9 +30,18 @@ def write_toml(tmp_path, text):
     return path
 
 
-def test_committed_config_loads_all_six_routes():
+EXPECTED_ROUTES = {"glm", "opencode", "astra", "opus", "haiku"}
+
+
+def test_known_routes_are_exactly_the_five_approved():
+    assert set(KNOWN_ROUTES) == EXPECTED_ROUTES
+    assert "command-code" not in KNOWN_ROUTES
+
+
+def test_committed_config_loads_the_five_routes_and_drops_command_code():
     routes = load_routes(REPO_CONFIG)
-    assert set(routes) == set(KNOWN_ROUTES)
+    assert set(routes) == EXPECTED_ROUTES
+    assert "command-code" not in routes
 
 
 def test_committed_routes_have_usable_probe_fields():
