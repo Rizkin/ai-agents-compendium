@@ -74,6 +74,17 @@ def test_palette_holds_exactly_the_eight_brief_tokens():
     assert len(PALETTE) == 8
 
 
+@pytest.mark.local
+def test_single_block_renders_its_type_label_and_body(tmp_path):
+    out = tmp_path / "one.pdf"
+    render.blocks([Block("ADDED", body="Synthetic added note for testing.")], out)
+    pdf = pdfium.PdfDocument(out)
+    text = pdf[0].get_textpage().get_text_range()
+    pdf.close()
+    assert "ADDED" in text
+    assert "Synthetic added note for testing." in text
+
+
 def fixture_blocks():
     return [
         Block("ORIGINAL", body="Synthetic claim quoted for testing.", book="Example Source Alpha", page=42),
