@@ -13,7 +13,8 @@ def test_burst_of_capacity_plus_one_spaces_the_last_call():
     last_slot, last_wait = grants[-1]
     assert last_wait > 0
     interval = 1.0 / rate
-    assert last_slot - grants[0][0] >= (capacity - 1) * interval - 1e-9
+    prev_slot = grants[capacity - 1][0]
+    assert last_slot - prev_slot >= interval - 1e-9
 
 
 def test_burst_wait_accumulates_across_rapid_reservations():

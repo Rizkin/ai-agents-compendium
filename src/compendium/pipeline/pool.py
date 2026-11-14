@@ -91,12 +91,11 @@ class TokenBucket:
             now = self.clock.now()
             interval = 1.0 / self.rate if self.rate > 0 else 0.0
             if self._tat is None:
-                self._tat = now + interval
-                return now, 0.0
+                self._tat = now
             allowed_at = self._tat - (self.capacity - 1) * interval
-            start = max(now, allowed_at)
-            self._tat = start + interval
-            return start, start - now
+            wait = max(0.0, allowed_at - now)
+            self._tat = max(now, self._tat) + interval
+            return now + wait, wait
 
 
 class RouteState:
