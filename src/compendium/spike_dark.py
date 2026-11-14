@@ -342,6 +342,10 @@ def main(argv=None):
     args = _parse_args(argv)
     if args is None:
         return 2
+    out = Path(args.out).resolve()
+    if out in (Path(args.pdf).resolve(), Path(args.regions).resolve()):
+        print("invalid arguments: --out must differ from --pdf and --regions", file=sys.stderr)
+        return 2
     try:
         doc = _open_doc(args.pdf)
         try:
@@ -371,7 +375,7 @@ def main(argv=None):
     except PdfError as exc:
         print(f"render or PDF error: {exc}", file=sys.stderr)
         return 1
-    Path(args.out).write_text(json.dumps(metrics, indent=2) + "\n")
+    out.write_text(json.dumps(metrics, indent=2) + "\n")
     return 0
 
 
