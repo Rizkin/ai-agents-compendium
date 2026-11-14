@@ -69,6 +69,7 @@ HEADLESS_LANE_PROMPT = (
     "Do not end your turn until the Task is merged or blocked."
 )
 DEFAULT_TASK_TIMEOUT_S = 7200.0
+LANE_BASH_TIMEOUT_MS = "3600000"
 DEFAULT_TIER_CAPS = {2: 2, 3: 4}
 
 
@@ -211,11 +212,14 @@ class LaneDriver:
         if not self.lane_dir(n).is_dir():
             self.refusals[task.id] = f"{task.id}: lane clone missing: {self.lane_dir(n)}"
             return
+        env = self.child_env()
+        env["BASH_DEFAULT_TIMEOUT_MS"] = LANE_BASH_TIMEOUT_MS
+        env["BASH_MAX_TIMEOUT_MS"] = LANE_BASH_TIMEOUT_MS
         future = self.executor.submit(
             self.runner.run,
             lane_command(task.id),
             self.lane_dir(n),
-            self.child_env(),
+            env,
             self.task_timeout_s,
         )
         self.lanes[n] = _LaneRun(task, future)
