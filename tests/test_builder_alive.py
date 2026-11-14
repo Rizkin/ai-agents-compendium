@@ -41,6 +41,11 @@ def test_worktree_forms_match(argv):
     assert default_builder_alive(task(), argvs=[argv])
 
 
+def test_worktree_flag_as_last_argv_element_matches():
+    assert default_builder_alive(task(), argvs=[["bin/build", "--worktree=/wt/repo-C-01"]])
+    assert default_builder_alive(task(), argvs=[["bin/build", "--worktree", "/wt/repo-C-01"]])
+
+
 def test_other_task_does_not_match():
     assert not default_builder_alive(task(), argvs=[["bin/build", "--task", "C-02"]])
     assert not default_builder_alive(task(), argvs=[["bin/build", "--task=C-02"]])
