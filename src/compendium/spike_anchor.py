@@ -28,7 +28,7 @@ class OutlineEntry:
 
 @dataclass
 class Anchor:
-    leaf_index: int
+    leaf_index: int | None
     page: int
     y: float
     method: str
@@ -49,6 +49,14 @@ class PageChrome:
     footer_keys: frozenset[str]
     page_number_lines: frozenset[str]
     watermark_keys: frozenset[str]
+
+
+@dataclass
+class Region:
+    start: Anchor
+    end_page: int
+    end_y: float
+    sub_split: bool
 
 
 def _norm(text):
@@ -219,4 +227,27 @@ def _place_leaf(with_lines, page_height, entry):
 
 def split_regions(anchors, page_count, max_pages=8):
     """Cut the anchored span into regions of at most max_pages pages."""
-    raise NotImplementedError
+    bounds = []
+    for i, start in enumerate(anchors):
+        if i + 1 < len(anchors):
+            bounds.append((start, anchors[i + 1].page, anchors[i + 1].y))
+        else:
+            bounds.append((start, page_count - 1, 0.0))
+    regions: list[Region] = []
+    for start, end_page, end_y in bounds:
+        if end_page - start.page <= max_pages:
+            regions.append(Region(start, end_page, end_y, False))
+            continue
+        chunks = []
+        page = start.page
+        while page <= end_page:
+            last = min(page + max_pages - 1, end_page)
+            chunks.append((page, last))
+            page = last + 1
+        for j, (first, last) in enumerate(chunks):
+            piece_start = start if j == 0 else Anchor(None, first, 0.0, "page")
+            if last == end_page:
+                regions.append(Region(piece_start, end_page, end_y, True))
+            else:
+                regions.append(Region(piece_start, last, 0.0, True))
+    return regions

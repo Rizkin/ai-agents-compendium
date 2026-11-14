@@ -87,3 +87,41 @@ def test_leaf_target_page_out_of_range_is_a_miss(tmp_path):
     anchors, misses = anchor(pdf, outline)
     assert anchors == []
     assert misses == [Miss(0, 5, "page_out_of_range")]
+
+
+def test_twenty_page_region_splits_into_pieces_of_eight_or_fewer(tmp_path):
+    from compendium.spike_anchor import Anchor, Region, split_regions
+
+    anchors = [
+        Anchor(0, 0, 100.0, "outline"),
+        Anchor(1, 20, 100.0, "outline"),
+    ]
+    regions = split_regions(anchors, page_count=21)
+    pieces = [r for r in regions if r.sub_split]
+    assert pieces == [
+        Region(anchors[0], 7, 0.0, True),
+        Region(Anchor(None, 8, 0.0, "page"), 15, 0.0, True),
+        Region(Anchor(None, 16, 0.0, "page"), 20, 100.0, True),
+    ]
+    assert all(r.end_page - r.start.page <= 8 for r in regions)
+    tail = regions[-1]
+    assert (tail.start, tail.end_page, tail.end_y, tail.sub_split) == (
+        anchors[1],
+        20,
+        0.0,
+        False,
+    )
+
+
+def test_close_anchors_stay_one_region_each(tmp_path):
+    from compendium.spike_anchor import Anchor, split_regions
+
+    anchors = [
+        Anchor(0, 0, 100.0, "outline"),
+        Anchor(1, 3, 200.0, "outline"),
+    ]
+    regions = split_regions(anchors, page_count=5)
+    assert [(r.start, r.end_page, r.end_y, r.sub_split) for r in regions] == [
+        (anchors[0], 3, 200.0, False),
+        (anchors[1], 4, 0.0, False),
+    ]
