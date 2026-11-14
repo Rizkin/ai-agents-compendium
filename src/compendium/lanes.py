@@ -308,8 +308,11 @@ def parse_reset_time(text: str, now: float) -> float | None:
     match = RESET_TIME_RE.search(text)
     if not match:
         return None
+    hour, minute = int(match.group(1)), int(match.group(2))
+    if hour > 23 or minute > 59:
+        return None
     reset = datetime.fromtimestamp(now).replace(
-        hour=int(match.group(1)), minute=int(match.group(2)), second=0, microsecond=0
+        hour=hour, minute=minute, second=0, microsecond=0
     )
     if reset.timestamp() <= now:
         reset += timedelta(days=1)

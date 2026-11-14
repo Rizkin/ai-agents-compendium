@@ -25,6 +25,14 @@ def test_parse_reset_time_missing_time_is_none():
     assert parse_reset_time("usage limit hit", T0) is None
 
 
+def test_parse_reset_time_invalid_hour_is_none():
+    assert parse_reset_time("resets at 24:00", T0) is None
+
+
+def test_parse_reset_time_invalid_minute_is_none():
+    assert parse_reset_time("resets at 14:99", T0) is None
+
+
 def test_usage_limit_pauses_launches(vault):
     tmp_path, tasks, lanes_root = vault
     write_task(tasks, "C-01", tier=2)
