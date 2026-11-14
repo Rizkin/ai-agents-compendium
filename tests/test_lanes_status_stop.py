@@ -53,7 +53,7 @@ def test_stop_method_drains_and_blocks_new_launches(vault):
     driver.tick()
     release.set()
     driver.drain()
-    assert len(runner.calls) == 1  # C-07 ran, C-08 never started
+    assert len(runner.calls) == 1
 
 
 def test_stop_flag_file_blocks_new_launches(vault):

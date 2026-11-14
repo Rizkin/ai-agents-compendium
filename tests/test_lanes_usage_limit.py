@@ -37,10 +37,10 @@ def test_usage_limit_pauses_launches(vault):
     driver.drain()
     assert driver.paused_until == RESET
     assert driver.usage_limit_hit
-    assert len(runner.calls) == 2  # both tasks had launched before the pause
+    assert len(runner.calls) == 2
     driver.tick()
     driver.drain()
-    assert len(runner.calls) == 2  # paused: nothing new starts
+    assert len(runner.calls) == 2
 
 
 def test_after_reset_resumes_at_three_lanes(vault):
@@ -59,4 +59,4 @@ def test_after_reset_resumes_at_three_lanes(vault):
     clock.t = RESET + 10
     driver.tick()
     driver.drain()
-    assert len(runner.calls) == 4 + 3  # 4 tier-3 lanes before, 3 after resume
+    assert len(runner.calls) == 4 + 3
