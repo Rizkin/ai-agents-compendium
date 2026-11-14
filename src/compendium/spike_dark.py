@@ -4,6 +4,7 @@ import argparse
 import ctypes
 import json
 import sys
+import tempfile
 from collections import Counter
 from pathlib import Path
 
@@ -111,7 +112,7 @@ def _rect(left, bottom, right, top, fill, blend=None):
     return obj
 
 
-def _render(path, page_index, bbox, scale, layers=()):
+def _render(path, page_index, bbox, scale, layers=(), save_to=None):
     """Render the bbox clip with a paper layer and optional overlay layers.
 
     Returns (pixels, width, height) where pixels is a list of (r, g, b)
@@ -129,6 +130,8 @@ def _render(path, page_index, bbox, scale, layers=()):
         for left, bottom, right, top, fill, blend in layers:
             C.FPDFPage_InsertObject(page.raw, _rect(left, bottom, right, top, fill, blend))
         C.FPDFPage_GenerateContent(page.raw)
+        if save_to is not None:
+            doc.save(str(save_to))
         width = round((x1 - x0) * scale)
         height = round((y1 - y0) * scale)
         bmp = C.FPDFBitmap_Create(width, height, 0)
@@ -203,6 +206,24 @@ def _union(boxes):
     ]
 
 
+def _bounded_chars(path, page_index, bbox):
+    doc = _open_doc(path)
+    try:
+        page = doc[page_index]
+        tp = page.get_textpage()
+        return C.FPDFText_GetBoundedText(
+            tp.raw, bbox[0], bbox[1], bbox[2], bbox[3], None, 0
+        )
+    finally:
+        doc.close()
+
+
+def _selectability(before, after):
+    if before == 0:
+        return None
+    return after == before
+
+
 def _open_doc(path):
     try:
         return pdfium.PdfDocument(str(path))
@@ -274,6 +295,17 @@ def _region_metrics(path, region, scale, requested, probes):
         if fid_box is not None and name in VARIANT_STEPS:
             entry["figure_fidelity"] = _fidelity(
                 base, pixels, width, height, fid_box, (x0, y0), scale
+            )
+        if name in VARIANT_STEPS:
+            with tempfile.TemporaryDirectory() as td:
+                stacked_pdf = Path(td) / "stacked.pdf"
+                _render(path, region["page"], bbox, scale, layers, save_to=stacked_pdf)
+                entry["text_chars_after"] = _bounded_chars(
+                    stacked_pdf, region["page"], bbox
+                )
+            entry["text_chars_before"] = _bounded_chars(path, region["page"], bbox)
+            entry["selectable_text"] = _selectability(
+                entry["text_chars_before"], entry["text_chars_after"]
             )
         variants[name] = entry
     return {

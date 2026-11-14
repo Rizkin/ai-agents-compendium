@@ -78,6 +78,23 @@ def test_variant_a_difference_probes(tmp_path):
     ]
 
 
+def test_selectable_text_survives_stack(tmp_path):
+    metrics = run_spike(tmp_path)
+    text, code = metrics["regions"][0], metrics["regions"][1]
+    for variant in ("invert", "keep_light"):
+        for region, before in ((text, 19), (code, 9)):
+            stacked = region["variants"][variant]
+            assert stacked["text_chars_before"] == before
+            assert stacked["text_chars_after"] == before
+            assert stacked["selectable_text"] is True
+    for region in metrics["regions"][2:]:
+        for variant in ("invert", "keep_light"):
+            stacked = region["variants"][variant]
+            assert stacked["text_chars_before"] == 0
+            assert stacked["text_chars_after"] == 0
+            assert stacked["selectable_text"] is None
+
+
 def test_figure_fidelity_matches_literals(tmp_path):
     metrics = run_spike(tmp_path)
     raster, vector = metrics["regions"][2], metrics["regions"][3]
