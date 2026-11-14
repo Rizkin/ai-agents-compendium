@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import sys
 from pathlib import Path
 
 from compendium.config import data_root, status_note_path
@@ -82,6 +83,9 @@ def main(argv=None, clock=None, route_runner=None) -> int:
         status_path=status_note_path(),
     )
     runner.run()
+    if runner.blocked:
+        print(f"blocked: {runner.blocked}", file=sys.stderr)
+        return 1
     return 0
 
 

@@ -1028,6 +1028,32 @@ def test_status_note_is_written_while_every_route_is_paused(tmp_path, monkeypatc
     )
 
 
+def test_cli_blocked_run_exits_nonzero_and_writes_a_fail_gate(
+    tmp_path, monkeypatch, capsys
+):
+    monkeypatch.setenv("COMPENDIUM_DATA", str(tmp_path / "data"))
+    clock = FakeClock()
+    routes = make_routes(tmp_path, tools_off="false", sandbox='""')
+    pool_cfg = make_pool_config(tmp_path, worker_routes=("haiku",))
+    store = make_store(tmp_path)
+    store.enqueue(stage="s1", job_type="synth", prompt_version="v1",
+                  prompt="@OK@ synthetic job", inputs={"n": 1})
+    from compendium.pipeline.cli import main
+
+    exit_code = main(
+        ["run", "--stage", "s1", "--routes", str(routes),
+         "--pool-config", str(pool_cfg)],
+        clock=clock,
+        route_runner=FakeRouteRunner(clock),
+    )
+    assert exit_code != 0
+    err = capsys.readouterr().err
+    assert "no eligible route" in err
+    gate = json.loads((tmp_path / "data" / "gates" / "s1.json").read_text())
+    assert gate["status"] == "FAIL"
+    assert store.state(job_key("synth", "v1", {"n": 1})) == "queued"
+
+
 def test_killed_run_resumes_without_loss_or_double_run(tmp_path, monkeypatch):
     monkeypatch.setenv("COMPENDIUM_DATA", str(tmp_path / "data"))
     monkeypatch.setenv("FAKE_ROUTE_RECORD", str(tmp_path / "argv.jsonl"))
