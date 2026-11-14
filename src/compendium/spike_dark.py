@@ -193,14 +193,41 @@ def _open_doc(path):
         raise PdfError(f"cannot open PDF: {type(exc).__name__}") from exc
 
 
+def _figure_boxes(page, bbox):
+    x0, y0, x1, y1 = bbox
+    boxes = []
+    for i in range(C.FPDFPage_CountObjects(page)):
+        obj = C.FPDFPage_GetObject(page, i)
+        if C.FPDFPageObj_GetType(obj) != C.FPDF_PAGEOBJ_IMAGE:
+            continue
+        left, bottom, right, top = ctypes.c_float(), ctypes.c_float(), ctypes.c_float(), ctypes.c_float()
+        if not C.FPDFPageObj_GetBounds(
+            obj, ctypes.byref(left), ctypes.byref(bottom), ctypes.byref(right), ctypes.byref(top)
+        ):
+            continue
+        bounds = [left.value, bottom.value, right.value, top.value]
+        if bounds[0] < x0 or bounds[1] < y0 or bounds[2] > x1 or bounds[3] > y1:
+            continue
+        boxes.append([float(v) for v in bounds])
+    return boxes
+
+
 def _region_metrics(path, region, scale, requested, probes):
     bbox = region["bbox"]
     x0, y0, x1, y1 = bbox
+    doc = _open_doc(path)
+    try:
+        page = doc[region["page"]]
+        boxes = _figure_boxes(page.raw, bbox)
+    finally:
+        doc.close()
     variants = {}
     for name, steps in requested:
         layers = []
         if "a" in steps:
             layers.append((x0, y0, x1, y1, WHITE, "Difference"))
+        if "b" in steps or "ab" in steps:
+            layers.extend((f[0], f[1], f[2], f[3], WHITE, "Difference") for f in boxes)
         pixels, width, height = _render(path, region["page"], bbox, scale, layers)
         sampled = []
         for px, py in probes:
@@ -212,7 +239,7 @@ def _region_metrics(path, region, scale, requested, probes):
         "kind": region["kind"],
         "page": region["page"],
         "bbox": bbox,
-        "figure_boxes": [],
+        "figure_boxes": boxes,
         "baseline": _baseline(path, region, scale),
         "variants": variants,
     }

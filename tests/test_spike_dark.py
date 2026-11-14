@@ -70,3 +70,37 @@ def test_variant_a_difference_probes(tmp_path):
         [20.0, 36.0, [0, 0, 0]],
         [56.0, 20.0, [0, 255, 255]],
     ]
+
+
+def test_variant_ab_figure_boxes_and_probes(tmp_path):
+    from compendium.spike_dark import main
+
+    pdf = build_book(tmp_path / "book.pdf")
+    regions = write_regions(tmp_path / "regions.json")
+    out = tmp_path / "metrics.json"
+    rc = main(
+        [
+            "--pdf",
+            str(pdf),
+            "--regions",
+            str(regions),
+            "--out",
+            str(out),
+            "--variant",
+            "ab",
+            "--probe",
+            "20,36",
+            "--probe",
+            "56,20",
+        ]
+    )
+    assert rc == 0
+    metrics = json.loads(out.read_text())
+    raster = metrics["regions"][2]
+    assert raster["figure_boxes"] == [[40.0, 4.0, 104.0, 68.0]]
+    assert raster["variants"]["ab"]["probes"] == [
+        [20.0, 36.0, [0, 0, 0]],
+        [56.0, 20.0, [255, 0, 0]],
+    ]
+    for other in (metrics["regions"][0], metrics["regions"][1], metrics["regions"][3]):
+        assert other["figure_boxes"] == []
