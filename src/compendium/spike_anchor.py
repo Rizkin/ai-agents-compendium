@@ -11,6 +11,7 @@ from difflib import SequenceMatcher
 from pypdf import PdfReader
 
 Y_TOLERANCE = 15.0
+MATCH_RATIO = 0.9
 HEADER_BAND_PT = 60.0
 FOOTER_BAND_PT = 60.0
 CHROME_SHARE = 0.5
@@ -112,7 +113,10 @@ def anchor(pdf_path, outline):
     for leaf_index, entry in enumerate(outline):
         placed = _place_leaf(visible, page_height, entry)
         if placed is None:
-            misses.append(Miss(leaf_index, entry.page, "no_text_match"))
+            reason = (
+                "page_out_of_range" if not 0 <= entry.page < len(visible) else "no_text_match"
+            )
+            misses.append(Miss(leaf_index, entry.page, reason))
         else:
             page, y = placed
             anchors.append(Anchor(leaf_index, page, y, "outline"))
@@ -174,7 +178,7 @@ def _detect_chrome(heights, pages):
                     number_counts[line["norm"]] += 1
             else:
                 body_counts[line["norm"]] += 1
-    threshold = CHROME_SHARE * page_count
+    threshold = max(2.0, CHROME_SHARE * page_count)
     header_keys = frozenset(k for k, n in header_counts.items() if n >= threshold)
     footer_keys = frozenset(k for k, n in footer_counts.items() if n >= threshold)
     number_pages = sum(number_counts.values())
@@ -203,9 +207,9 @@ def _place_leaf(with_lines, page_height, entry):
     for page in candidates:
         for line in with_lines[page]:
             ratio = SequenceMatcher(None, wanted, line["norm"]).ratio()
-            if ratio < 0.85:
+            if ratio < MATCH_RATIO:
                 continue
-            score = (ratio, page == target)
+            score = (wanted == line["norm"], ratio, page == target)
             if best is None or score > best[0]:
                 best = (score, page, line["top"])
     if best is None:

@@ -52,10 +52,10 @@ def make_book(
                 continue
             c.setFont(BODY_FONT, heading_size)
             c.drawString(72, PAGE_H - y, title)
-        for title, pg, level, dest_y in outline:
+        for oi, (title, pg, level, dest_y) in enumerate(outline):
             if pg != i:
                 continue
-            key = f"o{i}-{level}-{dest_y}"
+            key = f"o{oi}-{i}-{level}-{dest_y}"
             if dest_y is None:
                 c.bookmarkPage(key)
             else:

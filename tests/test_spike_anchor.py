@@ -1,6 +1,13 @@
 """Seam tests for the C-04 region-anchoring spike."""
 
-from compendium.spike_anchor import Y_TOLERANCE, anchor, detect_chrome, read_outline
+from compendium.spike_anchor import (
+    Y_TOLERANCE,
+    Miss,
+    OutlineEntry,
+    anchor,
+    detect_chrome,
+    read_outline,
+)
 from synthetic_pdf import make_book
 
 
@@ -57,3 +64,26 @@ def test_detect_chrome_finds_page_numbers_and_watermark(tmp_path):
     chrome = detect_chrome(pdf)
     assert chrome.page_number_lines == frozenset({"1", "2", "3", "4"})
     assert "draft copy" in chrome.watermark_keys
+
+
+def test_unmatched_leaf_is_a_miss_with_reason(tmp_path):
+    pdf = tmp_path / "book.pdf"
+    make_book(
+        pdf,
+        pages=2,
+        headings=[(0, "Heading A", 100)],
+        outline=[("Heading A", 0, 0, None), ("Heading Z", 0, 0, None)],
+    )
+    outline = read_outline(pdf)
+    anchors, misses = anchor(pdf, outline)
+    assert [a.leaf_index for a in anchors] == [0]
+    assert misses == [Miss(1, 0, "no_text_match")]
+
+
+def test_leaf_target_page_out_of_range_is_a_miss(tmp_path):
+    pdf = tmp_path / "book.pdf"
+    make_book(pdf, pages=2, headings=[(0, "Heading A", 100)])
+    outline = [OutlineEntry(level=0, title="Heading A", page=5, dest_y=None)]
+    anchors, misses = anchor(pdf, outline)
+    assert anchors == []
+    assert misses == [Miss(0, 5, "page_out_of_range")]
