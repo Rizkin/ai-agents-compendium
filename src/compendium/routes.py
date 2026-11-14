@@ -15,7 +15,7 @@ from pathlib import Path
 
 from compendium.lanes import RunResult
 
-KNOWN_ROUTES = frozenset({"glm", "opencode", "command-code", "astra", "opus", "haiku"})
+KNOWN_ROUTES = frozenset({"glm", "opencode", "astra", "opus", "haiku"})
 
 KEY_TYPES = {
     "name": str,

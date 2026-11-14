@@ -62,16 +62,6 @@ def test_no_route_allowlists_a_banned_credential_name():
         assert not banned & set(route.env_allow)
 
 
-def test_command_code_argv_matches_bin_build_invocation():
-    # bin/build's command-code inner command is: cmd -p <prompt> (its --scope is a
-    # bin/build wrapper flag, not a CLI flag; the CLI takes the prompt as its argument).
-    route = load_routes(REPO_CONFIG)["command-code"]
-    assert route.argv == ["bwrap", "--ro-bind", "/", "/", "--", "cmd", "-p"]
-    assert route.stdin_prompt is False
-    assert route.tools_off is True  # tools withheld by default: no --tools-all flag
-    assert route.sandbox == "bubblewrap"
-
-
 def test_missing_key_fails(tmp_path):
     text = VALID_ENTRY.replace('model = "glm-5.3"\n', "")
     with pytest.raises(RouteSchemaError, match="missing keys"):
