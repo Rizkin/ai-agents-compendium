@@ -78,14 +78,28 @@ def _load_denylist() -> dict:
     }
 
 
-def _changed_files(repo: Path, base: str, head: str) -> list[str]:
-    out = _git(repo, "diff", "--name-only", "--diff-filter=AM", base, head)
+def _commits(repo: Path, base: str, head: str) -> list[str]:
+    out = _git(repo, "rev-list", f"{base}..{head}")
     return [line for line in out.splitlines() if line]
 
 
-def _blob(repo: Path, head: str, path: str) -> bytes:
+def _changed_files(repo: Path, commit: str) -> list[str]:
+    out = _git(
+        repo,
+        "diff-tree",
+        "--root",
+        "--no-commit-id",
+        "-r",
+        "--name-only",
+        "--diff-filter=AM",
+        commit,
+    )
+    return [line for line in out.splitlines() if line]
+
+
+def _blob(repo: Path, ref: str, path: str) -> bytes:
     return subprocess.run(
-        ["git", "cat-file", "blob", f"{head}:{path}"],
+        ["git", "cat-file", "blob", f"{ref}:{path}"],
         cwd=repo,
         capture_output=True,
         check=True,
@@ -118,26 +132,30 @@ def scan_diff(repo: Path, base: str, head: str) -> list[str]:
     denylist = _load_denylist()
     patterns = DEFAULT_PATH_PATTERNS + denylist["path_patterns"]
     violations = []
-    for path in _changed_files(repo, base, head):
-        if _path_violation(path, patterns):
-            violations.append(f"path rule: {path}")
-            continue
-        blob = _blob(repo, head, path)
-        if blob and hashlib.sha256(blob).hexdigest() in denylist["hashes"]:
-            violations.append(f"denylisted hash: {path}")
-            continue
-        try:
-            text = blob.decode()
-        except UnicodeDecodeError:
-            continue
-        if denylist["shingles"] & _shingles(_normalize(text)):
-            violations.append(f"12-word shingle match: {path}")
-            continue
-        for pattern in SECRET_PATTERNS:
-            if pattern.search(text):
-                violations.append(f"secret pattern: {path}")
-                break
-    return violations
+    for commit in _commits(repo, base, head):
+        for path in _changed_files(repo, commit):
+            violations.extend(_scan_path(repo, commit, path, patterns, denylist))
+    return list(dict.fromkeys(violations))
+
+
+def _scan_path(
+    repo: Path, ref: str, path: str, patterns: list[str], denylist: dict
+) -> list[str]:
+    if _path_violation(path, patterns):
+        return [f"path rule: {path}"]
+    blob = _blob(repo, ref, path)
+    if blob and hashlib.sha256(blob).hexdigest() in denylist["hashes"]:
+        return [f"denylisted hash: {path}"]
+    try:
+        text = blob.decode()
+    except UnicodeDecodeError:
+        return []
+    if denylist["shingles"] & _shingles(_normalize(text)):
+        return [f"12-word shingle match: {path}"]
+    for pattern in SECRET_PATTERNS:
+        if pattern.search(text):
+            return [f"secret pattern: {path}"]
+    return []
 
 
 def _resolve_base(repo: Path, remote_sha: str, local_sha: str) -> str:

@@ -115,6 +115,15 @@ def test_hook_scans_every_pushed_ref(repo, monkeypatch):
     assert main(["hook", "--repo", str(repo)]) == 1
 
 
+def test_secret_in_intermediate_commit_is_blocked(repo):
+    key = "sk-" + "ant-probably-real-key-" + "0123456789abcdef"
+    commit_file(repo, "ci.env", "ANTHROPIC_" + "API_KEY=" + key + "\n")
+    git(repo, "rm", "-q", "ci.env")
+    git(repo, "commit", "-q", "-m", "remove ci.env")
+    base = git(repo, "rev-parse", "HEAD~2")
+    assert main(["check", "--base", base, "--head", "HEAD"]) == 1
+
+
 def test_install_writes_executable_pre_push_hook(repo):
     assert main(["install", "--repo", str(repo)]) == 0
     hook = repo / ".git" / "hooks" / "pre-push"
