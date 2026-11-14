@@ -87,9 +87,8 @@ def test_hash_from_denylist_is_blocked(repo, monkeypatch, tmp_path):
 
 
 def test_secret_is_blocked(repo):
-    head = commit_file(
-        repo, "ci.env", "ANTHROPIC_API_KEY=sk-ant-probably-real-key-0123456789abcdef\n"
-    )
+    key = "sk-" + "ant-probably-real-key-" + "0123456789abcdef"
+    head = commit_file(repo, "ci.env", "ANTHROPIC_" + "API_KEY=" + key + "\n")
     assert main(["check", "--base", git(repo, "rev-parse", "HEAD~1"), "--head", head]) == 1
 
 
