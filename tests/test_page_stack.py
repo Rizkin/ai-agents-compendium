@@ -99,6 +99,8 @@ def test_sample_pdf_embeds_fonts_and_diagram_label(tmp_path):
     for label in ("ingest", "forge", "proof"):
         assert label in text, f"diagram label {label!r} missing from text layer"
     names = [info[3] for info in doc[0].get_fonts()]
+    if not page_stack.HEADING_FONT_CANDIDATES[0][0].exists():
+        pytest.skip("Inter not installed on this host; heading falls back to DejaVu Sans")
     assert any("Inter" in name for name in names), names
     assert any("JetBrains" in name or "DejaVu" in name for name in names), names
     doc.close()
