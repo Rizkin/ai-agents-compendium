@@ -1,5 +1,7 @@
 """Seam tests for the C-04 region-anchoring spike."""
 
+import json
+
 from compendium.spike_anchor import (
     Y_TOLERANCE,
     Anchor,
@@ -144,3 +146,28 @@ def test_no_outline_and_no_standing_heading_gives_page_cuts(tmp_path):
     anchors, misses = anchor(pdf, [])
     assert misses == []
     assert anchors == [Anchor(None, 0, 0.0, "page"), Anchor(None, 1, 0.0, "page")]
+
+
+def test_cli_report_is_counts_only(tmp_path):
+    from compendium.spike_anchor import main
+
+    pdf = tmp_path / "book.pdf"
+    make_book(
+        pdf,
+        pages=2,
+        headings=[(0, "Heading A", 100)],
+        outline=[("Heading A", 0, 0, None)],
+    )
+    out = tmp_path / "report.json"
+    rc = main(["--pdf", str(pdf), "--book-id", "book-1", "--out", str(out)])
+    assert rc == 0
+    data = json.loads(out.read_text())
+    assert data == {
+        "book_id": "book-1",
+        "leaves": 1,
+        "anchored": 1,
+        "hit_rate": 1.0,
+        "method": "outline",
+        "misses": [],
+    }
+    assert "Heading" not in out.read_text()

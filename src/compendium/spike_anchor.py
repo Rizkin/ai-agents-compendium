@@ -2,13 +2,17 @@
 
 from __future__ import annotations
 
+import argparse
+import json
 import re
+import sys
 import unicodedata
 from collections import Counter
 from dataclasses import dataclass
 from difflib import SequenceMatcher
 
 from pypdf import PdfReader
+from pypdf.errors import PdfReadError
 
 Y_TOLERANCE = 15.0
 MATCH_RATIO = 0.9
@@ -278,3 +282,38 @@ def split_regions(anchors, page_count, max_pages=8):
             else:
                 regions.append(Region(piece_start, last, 0.0, True))
     return regions
+
+
+def main(argv=None):
+    """CLI: write a counts-only anchoring report for one PDF."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--pdf", required=True)
+    parser.add_argument("--book-id", required=True)
+    parser.add_argument("--out", required=True)
+    args = parser.parse_args(argv)
+    try:
+        outline = read_outline(args.pdf)
+        anchors, misses = anchor(args.pdf, outline)
+    except (PdfReadError, OSError, ValueError) as exc:
+        print(f"pdf error: {type(exc).__name__}", file=sys.stderr)
+        return 1
+    leaves = len(outline)
+    method = "outline" if leaves else "page"
+    report = {
+        "book_id": args.book_id,
+        "leaves": leaves,
+        "anchored": len(anchors),
+        "hit_rate": len(anchors) / leaves if leaves else 0.0,
+        "method": method,
+        "misses": [
+            {"leaf_index": m.leaf_index, "target_page": m.target_page, "reason": m.reason}
+            for m in misses
+        ],
+    }
+    with open(args.out, "w", encoding="utf-8") as fh:
+        json.dump(report, fh, indent=2)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
