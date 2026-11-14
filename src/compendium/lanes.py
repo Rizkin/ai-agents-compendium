@@ -144,10 +144,14 @@ class LaneDriver:
             self.paused_until is not None and self.clock.now() < self.paused_until
         ):
             lane_ids = {lane.task.id for lane in self.lanes.values()}
-            self._recover_stranded(lane_ids | {t.id for t in self.pending_relaunches})
+            queued_ids = {t.id for t in self.pending_relaunches}
+            self._recover_stranded(lane_ids | queued_ids)
             self._consume_relaunches(lane_ids)
+            active_ids = {lane.task.id for lane in self.lanes.values()} | {
+                t.id for t in self.pending_relaunches
+            }
             for task in ready_tasks(self.tasks_dir):
-                if task.id in lane_ids:
+                if task.id in active_ids:
                     continue
                 if task.id in self.stalled:
                     continue

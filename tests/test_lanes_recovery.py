@@ -135,3 +135,22 @@ def test_queued_relaunch_dropped_when_needs_user(vault):
     driver.tick()
     assert runner.calls == []
     assert driver.pending_relaunches == []
+
+
+def test_ready_loop_skips_task_already_relaunched_this_tick(vault, monkeypatch):
+    import compendium.lanes as lanes_mod
+
+    tmp_path, tasks, lanes_root = vault
+    path = write_task(tasks, "C-01", tier=2, status="doing", relaunches=1)
+    make_lanes(tmp_path, 5)
+    runner = FakeRunner()
+    driver = make_driver(
+        tmp_path, tasks, lanes_root, runner, FakeClock(), builder_alive=lambda t: False
+    )
+    queued = parse_task_note(path)
+    driver.pending_relaunches.append(queued)
+    monkeypatch.setattr(lanes_mod, "ready_tasks", lambda tasks_dir: [queued])
+    driver.tick()
+    driver.drain()
+    assert len(runner.calls) == 1
+    assert driver.pending_relaunches == []
