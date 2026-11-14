@@ -18,8 +18,8 @@ notes = "live probe 2026-11-14: auth ok, JSON valid, returncode 0, 20.1s latency
 
 [opencode]
 name = "opencode"
-argv = ["opencode", "run"]
-model = "deepseek-v4.1-flash"
+argv = ["opencode", "run", "-m", "opencode-go/deepseek-v4.1-flash"]
+model = "opencode-go/deepseek-v4.1-flash"
 stdin_prompt = false
 tools_off = false
 single_turn = true
@@ -29,7 +29,7 @@ sandbox = ""
 quota_pattern = "usage limit|rate limit"
 reset_pattern = 'resets?\s+(?:at\s+)?(\d{1,2}:\d{2})'
 available = true
-notes = "live probe 2026-11-14: auth ok, JSON valid, returncode 0, 15.6s latency; prompt-as-argument confirmed; stdin flag UNVERIFIED"
+notes = "-m flag from spec 4.4; live probe result pending a re-run (earlier run used opencode's default model); prompt-as-argument confirmed; stdin flag UNVERIFIED"
 
 [astra]
 name = "astra"
