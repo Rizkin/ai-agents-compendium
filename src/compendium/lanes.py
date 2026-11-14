@@ -7,6 +7,7 @@ import re
 import subprocess
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from compendium.config import read_gate
@@ -163,9 +164,18 @@ class LaneDriver:
             self._handle_result(lane.task, lane.future.result())
 
     def _handle_result(self, task: Task, result: RunResult) -> None:
+        combined = result.stdout + "\n" + result.stderr
+        if result.returncode != 0 and USAGE_LIMIT_RE.search(combined):
+            reset = parse_reset_time(combined, self.clock.now())
+            if reset is not None:
+                self.paused_until = reset
+                self.usage_limit_hit = True
+                return
         if result.returncode == 0 and not result.timed_out:
             return
-        self._escalate(task, result, issue="timed out" if result.timed_out else "lane failed")
+        self._escalate(
+            task, result, issue="timed out" if result.timed_out else "lane failed"
+        )
 
     def _escalate(self, task: Task, result: RunResult, issue: str) -> str:
         session_log = (result.stdout + "\n" + result.stderr).strip()[-4000:]
@@ -204,6 +214,20 @@ class LaneDriver:
 DECISIONS = ("retry", "re-tier", "split", "re-spec", "park")
 ESCALATION_TIMEOUT_S = 1800.0
 OPPOSITE_TIER = {2: 3, 3: 2}
+USAGE_LIMIT_RE = re.compile(r"usage limit", re.IGNORECASE)
+RESET_TIME_RE = re.compile(r"resets?\s+(?:at\s+)?(\d{1,2}):(\d{2})", re.IGNORECASE)
+
+
+def parse_reset_time(text: str, now: float) -> float | None:
+    match = RESET_TIME_RE.search(text)
+    if not match:
+        return None
+    reset = datetime.fromtimestamp(now).replace(
+        hour=int(match.group(1)), minute=int(match.group(2)), second=0, microsecond=0
+    )
+    if reset.timestamp() <= now:
+        reset += timedelta(days=1)
+    return reset.timestamp()
 
 
 def parse_decision(stdout: str) -> str | None:
