@@ -184,6 +184,7 @@ class LaneDriver:
         if not self.lane_dir(n).is_dir():
             self.refusals[task.id] = f"{task.id}: lane clone missing: {self.lane_dir(n)}"
             return
+        _update_note(task, "doing")
         future = self.executor.submit(
             self.runner.run,
             lane_command(task.id),

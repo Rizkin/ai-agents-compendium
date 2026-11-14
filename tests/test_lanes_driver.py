@@ -34,6 +34,33 @@ def test_launch_command_shape_and_lane_assignment(vault):
     assert env["PATH"].startswith("/opt/nvm/bin:")
 
 
+def test_launch_sets_note_status_doing(vault):
+    tmp_path, tasks, lanes_root = vault
+    write_task(tasks, "C-07", tier=2)
+    make_lanes(tmp_path, 5)
+    release = threading.Event()
+    runner = FakeRunner(gate=lambda: release.wait(5))
+    driver = make_driver(tmp_path, tasks, lanes_root, runner, FakeClock())
+    driver.tick()
+    assert "status: doing" in (tasks / "C-07.md").read_text()
+    release.set()
+    driver.drain()
+
+
+def test_rc0_exit_with_doing_note_not_relaunched(vault):
+    tmp_path, tasks, lanes_root = vault
+    write_task(tasks, "C-07", tier=2)
+    make_lanes(tmp_path, 5)
+    runner = FakeRunner()
+    driver = make_driver(tmp_path, tasks, lanes_root, runner, FakeClock())
+    driver.tick()
+    driver.drain()
+    driver.tick()
+    driver.drain()
+    assert len(runner.calls) == 1
+    assert "status: doing" in (tasks / "C-07.md").read_text()
+
+
 def test_running_task_not_relaunched_on_next_tick(vault):
     tmp_path, tasks, lanes_root = vault
     write_task(tasks, "C-07", tier=2)

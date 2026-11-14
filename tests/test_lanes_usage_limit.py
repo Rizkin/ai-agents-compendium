@@ -53,7 +53,7 @@ def test_usage_limit_pauses_launches(vault):
 
 def test_after_reset_resumes_at_three_lanes(vault):
     tmp_path, tasks, lanes_root = vault
-    for i in range(1, 6):
+    for i in range(1, 9):
         write_task(tasks, f"C-{i:02d}", tier=3)
     make_lanes(tmp_path, 5)
     runner = FakeRunner(
