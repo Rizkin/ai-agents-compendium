@@ -2,6 +2,8 @@
 blocked_by lists, quoted data_gate, wikilink values, round-trip updates."""
 
 
+import json
+
 from compendium.lanes import RunResult, _update_note, parse_task_note, ready_tasks
 from fakes import FakeClock, FakeRunner, make_driver
 from test_lanes_driver import make_lanes
@@ -91,6 +93,50 @@ def test_data_gate_marker_is_not_a_path(tmp_path, data_root):
     weird = f'"{data_root / "gates" / "elsewhere.json"}"'
     path = write_real_note(tasks, "C-01-driver.md", blocked_by="[C-00]", data_gate=weird)
     assert parse_task_note(path).data_gate == str(data_root / "gates" / "elsewhere.json")
+
+
+def test_own_gate_no_gate_file_ready_when_blockers_done(tmp_path, data_root):
+    tasks = tmp_path / "tasks"
+    tasks.mkdir()
+    write_real_note(tasks, "C-00-bootstrap.md", status="done", tier=2)
+    write_real_note(
+        tasks, "C-10-stage.md", tier=2, blocked_by="[C-00]", data_gate="stage-4"
+    )
+    assert [t.id for t in ready_tasks(tasks)] == ["C-10"]
+
+
+def test_dependent_blocked_by_gated_task_gate_missing_or_fail(tmp_path, data_root):
+    tasks = tmp_path / "tasks"
+    tasks.mkdir()
+    write_real_note(
+        tasks, "C-10-stage.md", status="done", tier=2, data_gate="stage-4"
+    )
+    write_real_note(tasks, "C-11-next.md", tier=2, blocked_by="[C-10]")
+    assert [t.id for t in ready_tasks(tasks)] == []
+    (data_root / "gates" / "C-10.json").write_text(
+        json.dumps({"status": "FAIL", "counts": {}})
+    )
+    assert [t.id for t in ready_tasks(tasks)] == []
+    (data_root / "gates" / "C-10.json").write_text(json.dumps({"status": "PASS"}))
+    assert [t.id for t in ready_tasks(tasks)] == ["C-11"]
+
+
+def test_data_root_override_relocates_gate_lookup(tmp_path, monkeypatch):
+    tasks = tmp_path / "tasks"
+    tasks.mkdir()
+    first = tmp_path / "first-data"
+    second = tmp_path / "second-data"
+    for root in (first, second):
+        (root / "gates").mkdir(parents=True)
+    write_real_note(
+        tasks, "C-10-stage.md", status="done", tier=2, data_gate="stage-4"
+    )
+    write_real_note(tasks, "C-11-next.md", tier=2, blocked_by="[C-10]")
+    (first / "gates" / "C-10.json").write_text(json.dumps({"status": "PASS"}))
+    monkeypatch.setenv("COMPENDIUM_DATA", str(first))
+    assert [t.id for t in ready_tasks(tasks)] == ["C-11"]
+    monkeypatch.setenv("COMPENDIUM_DATA", str(second))
+    assert [t.id for t in ready_tasks(tasks)] == []
 
 
 def test_wikilink_values_do_not_break_parsing(tmp_path, data_root):

@@ -462,12 +462,6 @@ def load_tasks(tasks_dir: Path) -> list[Task]:
     return [parse_task_note(p) for p in sorted(tasks_dir.glob("*.md"))]
 
 
-def gate_passes(task: Task) -> bool:
-    if task.data_gate is None:
-        return True
-    return read_gate(task.data_gate).status == "PASS"
-
-
 def ready_tasks(tasks_dir: Path) -> list[Task]:
     tasks = {t.id: t for t in load_tasks(tasks_dir)}
     ready = []
@@ -477,7 +471,12 @@ def ready_tasks(tasks_dir: Path) -> list[Task]:
         deps_ok = all(
             dep in tasks and tasks[dep].status == "done" for dep in task.blocked_by
         )
-        if deps_ok and gate_passes(task):
+        gates_ok = all(
+            not tasks[dep].data_gate or read_gate(dep).status == "PASS"
+            for dep in task.blocked_by
+            if dep in tasks
+        )
+        if deps_ok and gates_ok:
             ready.append(task)
     return ready
 

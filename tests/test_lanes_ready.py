@@ -31,18 +31,25 @@ def test_ready_requires_all_blocked_by_done(vault):
     assert [t.id for t in tasks_ready] == ["C-02"]
 
 
-def test_ready_when_blocked_by_done_and_gate_pass(vault, data_root):
+def test_ready_when_blocker_gate_passes(vault, data_root):
     _, tasks = vault
-    write_task(tasks, "C-01", status="done")
-    write_task(tasks, "C-03", status="todo", blocked_by=["C-01"], data_gate="C-01")
+    write_task(tasks, "C-01", status="done", data_gate="yes")
     write_gate(data_root, "C-01", {"status": "PASS", "counts": {"pages": 5}})
+    write_task(tasks, "C-03", status="todo", blocked_by=["C-01"], data_gate="yes")
     assert [t.id for t in ready_tasks(tasks)] == ["C-03"]
 
 
-def test_not_ready_when_gate_fails_or_missing(vault, data_root):
+def test_own_gate_marker_needs_no_gate_file(vault, data_root):
     _, tasks = vault
-    write_task(tasks, "C-01", status="done")
-    write_task(tasks, "C-03", status="todo", blocked_by=["C-01"], data_gate="C-01")
+    write_task(tasks, "C-10", status="todo", data_gate="yes")
+    assert [t.id for t in ready_tasks(tasks)] == ["C-10"]
+
+
+def test_not_ready_while_blocker_gate_missing_or_fail(vault, data_root):
+    _, tasks = vault
+    write_task(tasks, "C-01", status="done", data_gate="yes")
+    write_task(tasks, "C-03", status="todo", blocked_by=["C-01"])
+    assert ready_tasks(tasks) == []
     write_gate(data_root, "C-01", {"status": "FAIL", "counts": {}})
     assert ready_tasks(tasks) == []
 
