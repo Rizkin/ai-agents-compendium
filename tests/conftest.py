@@ -36,6 +36,7 @@ def write_task(
     escalations=None,
     needs_user=None,
     blocked_reason=None,
+    relaunches=None,
     blank_line=False,
 ):
     lines = [
@@ -45,6 +46,8 @@ def write_task(
         f"blocked_by: {', '.join(blocked_by)}",
         f"tier: {tier}",
     ]
+    if relaunches is not None:
+        lines.append(f"lane_relaunches: {relaunches}")
     if escalations is not None:
         lines.append(f"escalations: {escalations}")
     if needs_user is not None:

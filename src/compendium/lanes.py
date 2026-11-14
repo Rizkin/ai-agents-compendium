@@ -122,6 +122,7 @@ class LaneDriver:
         self.last_status_write: float | None = None
         self.builder_alive = builder_alive or default_builder_alive
         self.pending_relaunches: list[Task] = []
+        self.recovered: set[str] = set()
 
     def lane_dir(self, n: int) -> Path:
         return self.lanes_root / f"{self.repo_name}-lane{n}"
@@ -142,10 +143,11 @@ class LaneDriver:
         if not self.stopped and not (
             self.paused_until is not None and self.clock.now() < self.paused_until
         ):
-            active_ids = {lane.task.id for lane in self.lanes.values()}
-            self._consume_relaunches(active_ids)
+            lane_ids = {lane.task.id for lane in self.lanes.values()}
+            self._recover_stranded(lane_ids | {t.id for t in self.pending_relaunches})
+            self._consume_relaunches(lane_ids)
             for task in ready_tasks(self.tasks_dir):
-                if task.id in active_ids:
+                if task.id in lane_ids:
                     continue
                 if task.id in self.stalled:
                     continue
@@ -163,6 +165,19 @@ class LaneDriver:
                     continue
                 self._launch(task)
         self._write_status_if_due()
+
+    def _recover_stranded(self, active_ids: set[str]) -> None:
+        for task in load_tasks(self.tasks_dir):
+            if (
+                task.status == "doing"
+                and task.relaunches >= 1
+                and not task.needs_user
+                and task.id not in active_ids
+                and task.id not in self.recovered
+                and not self.builder_alive(task)
+            ):
+                self.recovered.add(task.id)
+                self.pending_relaunches.append(task)
 
     def _consume_relaunches(self, active_ids: set[str]) -> None:
         pending, self.pending_relaunches = self.pending_relaunches, []
