@@ -37,11 +37,11 @@ def resolve_gate_path(value: str) -> Path:
 
 
 def read_gate(value: str) -> Gate:
-    path = resolve_gate_path(value)
     try:
+        path = resolve_gate_path(value)
         payload = json.loads(path.read_text())
         status = payload["status"]
-    except (OSError, ValueError, KeyError, TypeError):
+    except (OSError, ValueError, KeyError, TypeError, RuntimeError):
         return Gate(task_id=value, status="FAIL", counts={}, timestamp=None)
     return Gate(
         task_id=value,

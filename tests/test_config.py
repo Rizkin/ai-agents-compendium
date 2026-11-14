@@ -60,6 +60,10 @@ def test_read_gate_tilde_path_uses_home(data_root, tmp_path, monkeypatch):
     assert read_gate("~/learning/compendium-data/gates/C-10.json").status == "PASS"
 
 
+def test_read_gate_unknown_tilde_user_is_fail():
+    assert read_gate("~nonexistent-user-xyz/gate.json").status == "FAIL"
+
+
 def test_read_gate_path_missing_or_unreadable_is_fail(data_root):
     assert read_gate(str(data_root / "gates" / "nope.json")).status == "FAIL"
     broken = data_root / "gates" / "broken.json"
