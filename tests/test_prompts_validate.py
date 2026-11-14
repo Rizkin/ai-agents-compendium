@@ -2,6 +2,7 @@ import json
 from pathlib import Path
 
 import pytest
+
 from compendium.job_types import JobType
 from compendium.prompts import load_prompt, render_prompt
 from compendium.schemas import SCHEMAS
@@ -209,12 +210,73 @@ def test_validate_bad_fixture_reports_expected_code(job_type):
     result = validate(job_type, fixture(job, "bad"), context_for(job))
     assert not result.ok
     assert result.failures
+    assert len(result.failures) == 1
     assert EXPECTED_BAD[job] == result.failures[0].code
 
 
 def test_unknown_job_type_raises():
     with pytest.raises(ValueError):
         validate("nope", "{}")
+
+
+def test_deeply_nested_json_is_schema_invalid():
+    output = "[" * 20000 + "]" * 20000
+    result = validate(JobType.CARD, output)
+    assert result.ok is False
+    assert any(failure.code == "schema_invalid" for failure in result.failures)
+
+
+def test_escalation_blank_reason_is_missing():
+    output = {"decision": "unresolved", "fixed_output": None, "change": None, "reason": "   "}
+    result = validate(JobType.ESCALATION, output)
+    assert "missing_reason" in {failure.code for failure in result.failures}
+
+
+def test_overlap_duplicate_claim_id():
+    output = {
+        "pairs": [
+            {
+                "canonical_region_id": "retry-core",
+                "other_region_id": "retry-alt",
+                "claims": [
+                    {
+                        "claim_id": "claim-a",
+                        "covered_by_region_id": None,
+                        "evidence_anchor": None,
+                    },
+                    {
+                        "claim_id": "claim-a",
+                        "covered_by_region_id": None,
+                        "evidence_anchor": None,
+                    },
+                ],
+                "canonical_pick": {
+                    "region_id": "retry-core",
+                    "reason": "Synthetic reason.",
+                },
+            }
+        ]
+    }
+    result = validate(JobType.OVERLAP, output, context_for("overlap"))
+    assert "claim_duplicate" in {failure.code for failure in result.failures}
+
+
+def test_taxonomy_duplicate_topic_id():
+    topics = [
+        {
+            "id": f"t{index:02d}",
+            "title": f"Fictional topic {index}",
+            "jd_tags": ["retries"],
+            "prerequisites": [],
+            "phase": "foundation",
+            "track": "core",
+        }
+        for index in range(80)
+    ]
+    topics[0]["prerequisites"] = ["t00"]
+    topics[1]["id"] = "t00"
+    result = validate(JobType.TAXONOMY, {"topics": topics})
+    assert "duplicate_topic_id" in {failure.code for failure in result.failures}
 
 
 @pytest.mark.parametrize("job_type", JOB_TYPES)

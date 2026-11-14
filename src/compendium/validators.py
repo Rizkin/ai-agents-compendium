@@ -155,7 +155,19 @@ def _validate_card(model: CardOutput, context: ValidationContext) -> list[Failur
 
 def _validate_taxonomy(model: TaxonomyOutput, context: ValidationContext) -> list[Failure]:
     failures: list[Failure] = []
-    graph = {topic.id: list(topic.prerequisites) for topic in model.topics}
+    counts = Counter(topic.id for topic in model.topics)
+    for topic_id, count in counts.items():
+        for _ in range(count - 1):
+            failures.append(
+                Failure(
+                    "duplicate_topic_id",
+                    f"topics.{topic_id}",
+                    "a topic id appears more than once",
+                )
+            )
+    graph: dict[str, list[str]] = {}
+    for topic in model.topics:
+        graph.setdefault(topic.id, list(topic.prerequisites))
     if _has_cycle(graph):
         failures.append(
             Failure("prereq_cycle", "topics", "the prerequisite graph contains a cycle")
@@ -190,7 +202,17 @@ def _validate_taxonomy(model: TaxonomyOutput, context: ValidationContext) -> lis
 
 def _validate_overlap(model: OverlapOutput, context: ValidationContext) -> list[Failure]:
     failures: list[Failure] = []
-    seen = {coverage.claim_id for pair in model.pairs for coverage in pair.claims}
+    counts = Counter(coverage.claim_id for pair in model.pairs for coverage in pair.claims)
+    for claim_id, count in counts.items():
+        if count > 1:
+            failures.append(
+                Failure(
+                    "claim_duplicate",
+                    f"pairs.{claim_id}",
+                    "a claim id is covered by more than one coverage row",
+                )
+            )
+    seen = set(counts)
     expected = set(context.claim_ids)
     for claim_id in context.claim_ids:
         if claim_id not in seen:
@@ -463,8 +485,12 @@ def _validate_review(model: ReviewOutput, context: ValidationContext) -> list[Fa
     return []
 
 
+def _present(value: str | None) -> bool:
+    return value is not None and bool(value.strip())
+
+
 def _validate_escalation(model: EscalationOutput, context: ValidationContext) -> list[Failure]:
-    if model.decision == "accept_fixed" and model.fixed_output is None:
+    if model.decision == "accept_fixed" and not _present(model.fixed_output):
         return [
             Failure(
                 "missing_fixed_output",
@@ -472,9 +498,9 @@ def _validate_escalation(model: EscalationOutput, context: ValidationContext) ->
                 "the decision carries no fixed output",
             )
         ]
-    if model.decision == "re_prompt" and model.change is None:
+    if model.decision == "re_prompt" and not _present(model.change):
         return [Failure("missing_change", "change", "the decision carries no change")]
-    if model.decision == "unresolved" and model.reason is None:
+    if model.decision == "unresolved" and not _present(model.reason):
         return [Failure("missing_reason", "reason", "the decision carries no reason")]
     return []
 
@@ -517,6 +543,8 @@ def _coerce(output: object) -> tuple[dict | None, list[Failure]]:
     if isinstance(output, str):
         try:
             data = json.loads(output)
+        except RecursionError:
+            return None, [Failure("schema_invalid", "", "output JSON nests too deeply")]
         except (ValueError, TypeError):
             return None, [Failure("schema_invalid", "", "output is not valid JSON")]
         if not isinstance(data, dict):
@@ -543,6 +571,10 @@ def validate(
                 failures.append(
                     Failure("schema_invalid", _error_path(error), _error_message(error))
                 )
+        except RecursionError:
+            failures.append(
+                Failure("schema_invalid", "", "output JSON nests too deeply")
+            )
         else:
             failures.extend(VALIDATORS[resolved](model, active_context))
     notes = [DEFERRED_NOTES[resolved]] if resolved in DEFERRED_NOTES else []
