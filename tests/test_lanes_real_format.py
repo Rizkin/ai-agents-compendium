@@ -1,7 +1,6 @@
 """Real vault Task note format (synthetic copy): filename ids, bracket
 blocked_by lists, quoted data_gate, wikilink values, round-trip updates."""
 
-import json
 
 from compendium.lanes import RunResult, _update_note, parse_task_note, ready_tasks
 from fakes import FakeClock, FakeRunner, make_driver
@@ -86,34 +85,12 @@ def test_empty_or_missing_data_gate_means_no_gate(tmp_path, data_root):
     assert parse_task_note(no_field).data_gate is None
 
 
-def test_data_gate_absolute_path(tmp_path, data_root):
+def test_data_gate_marker_is_not_a_path(tmp_path, data_root):
     tasks = tmp_path / "tasks"
     tasks.mkdir()
-    gate = data_root / "gates" / "C-10.json"
-    path = write_real_note(tasks, "C-01-driver.md", blocked_by="[C-00]", data_gate=f'"{gate}"')
-    task = parse_task_note(path)
-    assert task.data_gate == str(gate)
-    write_real_note(tasks, "C-00-bootstrap.md", status="done")
-    assert [t.id for t in ready_tasks(tasks)] == []
-    gate.write_text(json.dumps({"status": "PASS", "counts": {"pages": 3}}))
-    assert [t.id for t in ready_tasks(tasks)] == ["C-01"]
-
-
-def test_data_gate_home_path(tmp_path, data_root, monkeypatch):
-    monkeypatch.setenv("HOME", str(tmp_path))
-    tasks = tmp_path / "tasks"
-    tasks.mkdir()
-    gate = tmp_path / "learning" / "compendium-data" / "gates" / "C-10.json"
-    gate.parent.mkdir(parents=True)
-    gate.write_text(json.dumps({"status": "PASS"}))
-    write_real_note(
-        tasks,
-        "C-01-driver.md",
-        blocked_by="[C-00]",
-        data_gate='~/learning/compendium-data/gates/C-10.json',
-    )
-    write_real_note(tasks, "C-00-bootstrap.md", status="done")
-    assert [t.id for t in ready_tasks(tasks)] == ["C-01"]
+    weird = f'"{data_root / "gates" / "elsewhere.json"}"'
+    path = write_real_note(tasks, "C-01-driver.md", blocked_by="[C-00]", data_gate=weird)
+    assert parse_task_note(path).data_gate == str(data_root / "gates" / "elsewhere.json")
 
 
 def test_wikilink_values_do_not_break_parsing(tmp_path, data_root):

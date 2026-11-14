@@ -40,32 +40,19 @@ def test_read_gate_fail_status(data_root):
     assert read_gate("C-08").status == "FAIL"
 
 
-def test_read_gate_absolute_path_used_as_is(data_root, tmp_path):
-    path = tmp_path / "elsewhere" / "C-10.json"
-    path.parent.mkdir()
-    path.write_text(json.dumps({"status": "PASS"}))
-    assert read_gate(str(path)).status == "PASS"
+def test_read_gate_follows_data_root_override(tmp_path, monkeypatch):
+    first = tmp_path / "first-data"
+    second = tmp_path / "second-data"
+    for root in (first, second):
+        (root / "gates").mkdir(parents=True)
+    monkeypatch.setenv("COMPENDIUM_DATA", str(first))
+    (first / "gates" / "C-10.json").write_text(json.dumps({"status": "PASS"}))
+    assert read_gate("C-10").status == "PASS"
+    monkeypatch.setenv("COMPENDIUM_DATA", str(second))
+    assert read_gate("C-10").status == "FAIL"
 
 
-def test_read_gate_relative_path_under_data_root(data_root):
-    (data_root / "gates" / "C-10.json").write_text(json.dumps({"status": "PASS"}))
-    assert read_gate("gates/C-10.json").status == "PASS"
-
-
-def test_read_gate_tilde_path_uses_home(data_root, tmp_path, monkeypatch):
-    monkeypatch.setenv("HOME", str(tmp_path))
-    path = tmp_path / "learning" / "compendium-data" / "gates" / "C-10.json"
-    path.parent.mkdir(parents=True)
-    path.write_text(json.dumps({"status": "PASS"}))
-    assert read_gate("~/learning/compendium-data/gates/C-10.json").status == "PASS"
-
-
-def test_read_gate_unknown_tilde_user_is_fail():
-    assert read_gate("~nonexistent-user-xyz/gate.json").status == "FAIL"
-
-
-def test_read_gate_path_missing_or_unreadable_is_fail(data_root):
-    assert read_gate(str(data_root / "gates" / "nope.json")).status == "FAIL"
-    broken = data_root / "gates" / "broken.json"
-    broken.write_text("{not json")
-    assert read_gate(str(broken)).status == "FAIL"
+def test_read_gate_missing_or_unreadable_is_fail(data_root):
+    assert read_gate("C-99").status == "FAIL"
+    (data_root / "gates" / "C-98.json").write_text("{not json")
+    assert read_gate("C-98").status == "FAIL"
