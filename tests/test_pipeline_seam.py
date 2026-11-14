@@ -84,12 +84,15 @@ def make_pool_config(
     token_rate=100.0,
     burst=100,
     opus_max_concurrency=None,
+    workers=16,
 ):
+    pool_table = f"[pool]\nworkers = {workers}\n\n" if workers is not None else ""
     text = (
         POOL_CONFIG.replace("ROUTES", json.dumps(list(worker_routes)))
         .replace("MAXCONC", str(max_concurrency))
         .replace("TOKENRATE", str(token_rate))
         .replace("BURST", str(burst))
+        .replace("[pool]\nworkers = 16\n\n", pool_table)
     )
     if opus_max_concurrency is not None:
         text += f"\n[route.opus]\nmax_concurrency = {opus_max_concurrency}\n"
@@ -1052,6 +1055,86 @@ def test_cli_blocked_run_exits_nonzero_and_writes_a_fail_gate(
     gate = json.loads((tmp_path / "data" / "gates" / "s1.json").read_text())
     assert gate["status"] == "FAIL"
     assert store.state(job_key("synth", "v1", {"n": 1})) == "queued"
+
+
+def test_stop_flag_drains_running_jobs_and_a_later_run_resumes(tmp_path, monkeypatch):
+    monkeypatch.setenv("COMPENDIUM_DATA", str(tmp_path / "data"))
+    clock = FakeClock()
+    routes = make_routes(tmp_path, worker_names=("haiku",))
+    pool_cfg = make_pool_config(tmp_path, worker_routes=("haiku",), max_concurrency=1)
+    store = make_store(tmp_path)
+    first = store.enqueue(stage="s1", job_type="synth", prompt_version="v1",
+                          prompt="@OK@ running synthetic job", inputs={"n": 1})
+    second = store.enqueue(stage="s1", job_type="synth", prompt_version="v1",
+                           prompt="@OK@ queued synthetic job", inputs={"n": 2})
+    from compendium.pipeline.cli import main
+
+    argv = ["run", "--stage", "s1", "--routes", str(routes),
+            "--pool-config", str(pool_cfg)]
+    release = threading.Event()
+    runner_a = BlockingRouteRunner(clock, release)
+    thread_a = threading.Thread(target=main, args=(argv, clock, runner_a), daemon=True)
+    thread_a.start()
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        if store.state(first) == "running":
+            break
+        time.sleep(0.02)
+    assert store.state(first) == "running"
+
+    assert main(["run", "--stop"]) == 0
+    release.set()
+    thread_a.join(timeout=30)
+    assert not thread_a.is_alive()
+    assert store.state(first) == "done"
+    assert store.state(second) == "queued"
+    assert len(runner_a.calls) == 1, "a new job started after the stop flag"
+
+    assert main(argv, clock=clock, route_runner=FakeRouteRunner(clock)) == 0
+    assert store.counts("s1")["done"] == 2
+    assert not (tmp_path / "data" / "pipeline" / "_stop").exists()
+
+
+class SemanticHaikuRunner(FakeRouteRunner):
+    """The haiku route returns a schema-valid reply that fails the semantic
+    check; every other route replies validly."""
+
+    def run(self, cmd, cwd, env=None, timeout=None, stdin_text=None):
+        route = "opus" if "--opus" in cmd else ("glm" if "--glm" in cmd else "haiku")
+        if route == "haiku" and "@SEMANTIC@" in (stdin_text or ""):
+            self.calls.append({"route": route, "t": self.clock.now(),
+                               "prompt": stdin_text})
+            self.clock.sleep(1.0)
+            return RunResult(returncode=0, stdout=pipeline_fake_route.SEMANTIC)
+        return super().run(cmd, cwd, env, timeout, stdin_text)
+
+
+def test_semantic_failure_after_schema_pass_goes_to_the_retry_path(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setenv("COMPENDIUM_DATA", str(tmp_path / "data"))
+    store = make_store(tmp_path)
+    key = store.enqueue(stage="s1", job_type="synth", prompt_version="v1",
+                        prompt="@SEMANTIC@ synthetic job", inputs={"n": 1})
+    runner = SemanticHaikuRunner(FakeClock(), bad_routes=())
+    assert run_pipeline(store, tmp_path, ("haiku", "glm"), runner) == 0
+    assert store.counts("s1")["done"] == 1
+    assert store.attempts(key) == 1
+    assert "prompt_chars must be positive" in (store.errors(key) or "")
+    assert store.job_route(key) == "glm"
+    routes_tried = [c["route"] for c in runner.calls]
+    assert routes_tried == ["haiku", "glm"]
+
+
+def test_pool_defaults_to_16_workers(tmp_path):
+    from compendium.pipeline.cli import DEFAULT_POOL_CONFIG
+    from compendium.pipeline.pool import DEFAULT_WORKERS, load_pool_config
+
+    assert DEFAULT_WORKERS == 16
+    assert load_pool_config(DEFAULT_POOL_CONFIG).workers == 16
+    bare = make_pool_config(tmp_path, worker_routes=("haiku",), workers=None)
+    assert "[pool]" not in bare.read_text()
+    assert load_pool_config(bare).workers == DEFAULT_WORKERS
 
 
 def test_killed_run_resumes_without_loss_or_double_run(tmp_path, monkeypatch):
