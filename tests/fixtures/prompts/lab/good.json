@@ -1,0 +1,27 @@
+{
+  "title": "Fictional retry budget lab",
+  "steps": [
+    {
+      "action": "Configure a synthetic queue with a five attempt budget.",
+      "method": "Edit the fictional configuration block.",
+      "reason": "The lab needs a bounded retry model.",
+      "expected_observation": "The queue accepts the budget value.",
+      "verification": "Read the synthetic status endpoint.",
+      "recovery": "Restore the default configuration file."
+    }
+  ],
+  "reference_solution": "A minimal configuration with a five attempt budget.",
+  "expected_output": "A status page reporting the bounded budget.",
+  "scenarios": [
+    {
+      "kind": "design",
+      "prompt": "Design a retry budget for a fictional queue.",
+      "key": "A bounded budget with jittered backoff."
+    },
+    {
+      "kind": "diagnosis",
+      "prompt": "Diagnose a queue that never exhausts its budget.",
+      "key": "The budget counter is reset on each attempt."
+    }
+  ]
+}

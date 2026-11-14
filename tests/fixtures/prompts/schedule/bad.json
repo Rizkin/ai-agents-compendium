@@ -1,0 +1,18 @@
+{
+  "days": "invalid",
+  "weeks": [
+    {
+      "contract": "Cover the fictional retry unit.",
+      "checkpoint": "Synthetic review."
+    }
+  ],
+  "revision_slots": [
+    {
+      "after_day": 3,
+      "interval_days": 7
+    }
+  ],
+  "jd_fast_track": [
+    "sec-01"
+  ]
+}

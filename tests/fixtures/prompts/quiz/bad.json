@@ -1,0 +1,172 @@
+{
+  "questions": [
+    {
+      "id": "q01",
+      "kind": "mcq",
+      "prompt": "Fictional retry question 01.",
+      "options": [
+        "A",
+        "B",
+        "C"
+      ],
+      "answer": "B",
+      "region_id": "retry-core"
+    },
+    {
+      "id": "q02",
+      "kind": "short_answer",
+      "prompt": "Fictional retry question 02.",
+      "options": null,
+      "answer": "A synthetic short answer.",
+      "region_id": "retry-core"
+    },
+    {
+      "id": "q03",
+      "kind": "mechanism",
+      "prompt": "Fictional retry question 03.",
+      "options": null,
+      "answer": "A synthetic short answer.",
+      "region_id": "retry-core"
+    },
+    {
+      "id": "q04",
+      "kind": "error_diagnosis",
+      "prompt": "Fictional retry question 04.",
+      "options": null,
+      "answer": "A synthetic short answer.",
+      "region_id": "retry-core"
+    },
+    {
+      "id": "q05",
+      "kind": "application",
+      "prompt": "Fictional retry question 05.",
+      "options": null,
+      "answer": "A synthetic short answer.",
+      "region_id": "retry-core"
+    },
+    {
+      "id": "q06",
+      "kind": "mcq",
+      "prompt": "Fictional retry question 06.",
+      "options": [
+        "A",
+        "B",
+        "C"
+      ],
+      "answer": "B",
+      "region_id": "retry-core"
+    },
+    {
+      "id": "q07",
+      "kind": "short_answer",
+      "prompt": "Fictional retry question 07.",
+      "options": null,
+      "answer": "A synthetic short answer.",
+      "region_id": "retry-core"
+    },
+    {
+      "id": "q08",
+      "kind": "mechanism",
+      "prompt": "Fictional retry question 08.",
+      "options": null,
+      "answer": "A synthetic short answer.",
+      "region_id": "retry-core"
+    },
+    {
+      "id": "q09",
+      "kind": "error_diagnosis",
+      "prompt": "Fictional retry question 09.",
+      "options": null,
+      "answer": "A synthetic short answer.",
+      "region_id": "retry-core"
+    },
+    {
+      "id": "q10",
+      "kind": "application",
+      "prompt": "Fictional retry question 10.",
+      "options": null,
+      "answer": "A synthetic short answer.",
+      "region_id": "retry-core"
+    },
+    {
+      "id": "q11",
+      "kind": "mcq",
+      "prompt": "Fictional retry question 11.",
+      "options": [
+        "A",
+        "B",
+        "C"
+      ],
+      "answer": "B",
+      "region_id": "retry-core"
+    },
+    {
+      "id": "q12",
+      "kind": "short_answer",
+      "prompt": "Fictional retry question 12.",
+      "options": null,
+      "answer": "A synthetic short answer.",
+      "region_id": "retry-core"
+    },
+    {
+      "id": "q13",
+      "kind": "mechanism",
+      "prompt": "Fictional retry question 13.",
+      "options": null,
+      "answer": "A synthetic short answer.",
+      "region_id": "retry-core"
+    },
+    {
+      "id": "q14",
+      "kind": "error_diagnosis",
+      "prompt": "Fictional retry question 14.",
+      "options": null,
+      "answer": "A synthetic short answer.",
+      "region_id": "retry-core"
+    },
+    {
+      "id": "q15",
+      "kind": "application",
+      "prompt": "Fictional retry question 15.",
+      "options": null,
+      "answer": "A synthetic short answer.",
+      "region_id": "retry-core"
+    },
+    {
+      "id": "q16",
+      "kind": "mcq",
+      "prompt": "Fictional retry question 16.",
+      "options": [
+        "A",
+        "B",
+        "C"
+      ],
+      "answer": "B",
+      "region_id": "retry-core"
+    },
+    {
+      "id": "q17",
+      "kind": "short_answer",
+      "prompt": "Fictional retry question 17.",
+      "options": null,
+      "answer": "A synthetic short answer.",
+      "region_id": "retry-core"
+    },
+    {
+      "id": "q18",
+      "kind": "mechanism",
+      "prompt": "Fictional retry question 18.",
+      "options": null,
+      "answer": "A synthetic short answer.",
+      "region_id": "retry-core"
+    },
+    {
+      "id": "q19",
+      "kind": "error_diagnosis",
+      "prompt": "Fictional retry question 19.",
+      "options": null,
+      "answer": "A synthetic short answer.",
+      "region_id": "retry-core"
+    }
+  ]
+}

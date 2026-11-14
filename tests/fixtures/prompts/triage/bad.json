@@ -1,0 +1,20 @@
+{
+  "urls": [
+    {
+      "url": "https://example.com/alpha",
+      "label": "relevant",
+      "topic_ids": [
+        "t01"
+      ],
+      "fetch": true,
+      "fetch_reason": "Matches the synthetic retry topic."
+    },
+    {
+      "url": "https://example.com/beta",
+      "label": "maybe",
+      "topic_ids": [],
+      "fetch": null,
+      "fetch_reason": null
+    }
+  ]
+}

@@ -1,0 +1,29 @@
+{
+  "pairs": [
+    {
+      "canonical_region_id": "retry-core",
+      "other_region_id": "retry-alt",
+      "claims": [
+        {
+          "claim_id": "claim-a",
+          "covered_by_region_id": "retry-core",
+          "evidence_anchor": "retry budgets cap total attempts at five"
+        },
+        {
+          "claim_id": "claim-b",
+          "covered_by_region_id": null,
+          "evidence_anchor": null
+        },
+        {
+          "claim_id": "claim-c",
+          "covered_by_region_id": null,
+          "evidence_anchor": null
+        }
+      ],
+      "canonical_pick": {
+        "region_id": "retry-core",
+        "reason": "The synthetic treatment is complete and self-contained."
+      }
+    }
+  ]
+}

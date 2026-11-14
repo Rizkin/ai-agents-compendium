@@ -1,0 +1,83 @@
+{
+  "weekly_assessments": [
+    {
+      "week": 1,
+      "summary": "Synthetic retry concepts reviewed."
+    },
+    {
+      "week": 2,
+      "summary": "Synthetic backoff concepts reviewed."
+    }
+  ],
+  "mini_capstones": [
+    {
+      "title": "",
+      "objective": "Apply the fictional retry model.",
+      "scenario": "A synthetic queue loses a worker shard.",
+      "tasks": [
+        "Inspect the budget counter."
+      ],
+      "deliverable": "A short synthetic recovery note.",
+      "rubric": "Budget and recovery are both explained.",
+      "timebox": "Thirty synthetic minutes"
+    },
+    {
+      "title": "Fictional mini capstone 2",
+      "objective": "Apply the fictional retry model.",
+      "scenario": "A synthetic queue loses a worker shard.",
+      "tasks": [
+        "Inspect the budget counter."
+      ],
+      "deliverable": "A short synthetic recovery note.",
+      "rubric": "Budget and recovery are both explained.",
+      "timebox": "Thirty synthetic minutes"
+    },
+    {
+      "title": "Fictional mini capstone 3",
+      "objective": "Apply the fictional retry model.",
+      "scenario": "A synthetic queue loses a worker shard.",
+      "tasks": [
+        "Inspect the budget counter."
+      ],
+      "deliverable": "A short synthetic recovery note.",
+      "rubric": "Budget and recovery are both explained.",
+      "timebox": "Thirty synthetic minutes"
+    },
+    {
+      "title": "Fictional mini capstone 4",
+      "objective": "Apply the fictional retry model.",
+      "scenario": "A synthetic queue loses a worker shard.",
+      "tasks": [
+        "Inspect the budget counter."
+      ],
+      "deliverable": "A short synthetic recovery note.",
+      "rubric": "Budget and recovery are both explained.",
+      "timebox": "Thirty synthetic minutes"
+    },
+    {
+      "title": "Fictional mini capstone 5",
+      "objective": "Apply the fictional retry model.",
+      "scenario": "A synthetic queue loses a worker shard.",
+      "tasks": [
+        "Inspect the budget counter."
+      ],
+      "deliverable": "A short synthetic recovery note.",
+      "rubric": "Budget and recovery are both explained.",
+      "timebox": "Thirty synthetic minutes"
+    }
+  ],
+  "final_mastery_assessment": {
+    "title": "Fictional final mastery assessment",
+    "objective": "Apply the fictional retry model.",
+    "scenario": "A synthetic queue loses a worker shard.",
+    "tasks": [
+      "Inspect the budget counter."
+    ],
+    "deliverable": "A short synthetic recovery note.",
+    "rubric": "Budget and recovery are both explained.",
+    "timebox": "Thirty synthetic minutes"
+  },
+  "rubrics": [
+    "Synthetic retry rubric"
+  ]
+}

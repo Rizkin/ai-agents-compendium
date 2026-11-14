@@ -1,0 +1,18 @@
+{
+  "claims": [
+    {
+      "claim_id": "claim-a",
+      "status": "still_true",
+      "quote": "retry budgets still cap total attempts at five",
+      "url": "https://example.com/state",
+      "retrieval_date": "2026-01-15"
+    },
+    {
+      "claim_id": "claim-b",
+      "status": "unknown",
+      "quote": "worker shards remain isolated",
+      "url": "https://example.com/state",
+      "retrieval_date": "2026-01-15"
+    }
+  ]
+}

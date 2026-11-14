@@ -1,0 +1,11 @@
+{
+  "urls": [
+    "https://example.com/alpha",
+    "https://example.com/beta",
+    "https://example.com/gamma"
+  ],
+  "topic_ids": [
+    "t01",
+    "t02"
+  ]
+}
