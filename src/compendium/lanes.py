@@ -674,31 +674,53 @@ def ready_tasks(tasks_dir: Path) -> list[Task]:
     return ready
 
 
-def default_builder_alive(task: Task) -> bool:
+def default_builder_alive(task: Task, argvs: list[list[str]] | None = None) -> bool:
+    if argvs is None:
+        argvs = _proc_cmdlines(Path("/proc"))
+    for argv in argvs:
+        if _is_build_argv(argv) and _argv_mentions_task(argv, task.id):
+            return True
+    return False
+
+
+def _proc_cmdlines(proc_root: Path) -> list[list[str]]:
+    argvs = []
     try:
-        entries = list(Path("/proc").iterdir())
+        entries = list(proc_root.iterdir())
     except OSError:
-        return False
+        return argvs
     for entry in entries:
         if not entry.name.isdigit():
             continue
         try:
-            argv = (entry / "cmdline").read_bytes().split(b"\0")
-            argv = [part.decode(errors="replace") for part in argv if part]
+            raw = (entry / "cmdline").read_bytes()
         except OSError:
             continue
-        if "bin/build" not in argv:
-            continue
-        task_args = {
-            argv[i + 1] for i, part in enumerate(argv[:-1]) if part == "--task"
-        }
-        if task.id in task_args:
+        argv = [part.decode(errors="replace") for part in raw.split(b"\0") if part]
+        if argv:
+            argvs.append(argv)
+    return argvs
+
+
+def _is_build_argv(argv: list[str]) -> bool:
+    for i, part in enumerate(argv):
+        if part == "bin/build" or part.endswith("/bin/build"):
             return True
-        for i, part in enumerate(argv[:-1]):
-            if part == "--worktree" and task.id in argv[i + 1]:
-                return True
-            if part.startswith("--worktree=") and task.id in part:
-                return True
+        if part == "build" and i > 0 and Path(argv[i - 1]).name.startswith("python"):
+            return True
+    return False
+
+
+def _argv_mentions_task(argv: list[str], task_id: str) -> bool:
+    for i, part in enumerate(argv):
+        if part == "--task" and i + 1 < len(argv) and argv[i + 1] == task_id:
+            return True
+        if part == f"--task={task_id}":
+            return True
+        if part == "--worktree" and i + 1 < len(argv) and task_id in argv[i + 1]:
+            return True
+        if part.startswith("--worktree=") and task_id in part:
+            return True
     return False
 
 
