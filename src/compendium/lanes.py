@@ -162,7 +162,7 @@ class LaneDriver:
     def drain(self) -> None:
         while self.lanes:
             for future in self.lanes.values():
-                future.future.result()
+                future.wait()
             self._reap()
 
     def stop(self) -> None:
@@ -208,7 +208,7 @@ class LaneDriver:
             if not lane.future.done():
                 continue
             del self.lanes[n]
-            self._handle_result(lane.task, lane.future.result())
+            self._handle_result(lane.task, lane.wait())
 
     def _handle_result(self, task: Task, result: RunResult) -> None:
         combined = result.stdout + "\n" + result.stderr
@@ -250,12 +250,15 @@ class LaneDriver:
             'Reply with the first line exactly "DECISION: <word>" where <word> '
             "is one of: retry, re-tier, split, re-spec, park."
         )
-        reply = self.runner.run(
-            ["claude", "-p", "--model", "opus", prompt],
-            self.vault_dir,
-            self.child_env(),
-            ESCALATION_TIMEOUT_S,
-        )
+        try:
+            reply = self.runner.run(
+                ["claude", "-p", "--model", "opus", prompt],
+                self.vault_dir,
+                self.child_env(),
+                ESCALATION_TIMEOUT_S,
+            )
+        except OSError as exc:
+            reply = RunResult(returncode=127, stderr=f"escalation failed: {exc}")
         decision = parse_decision(reply.stdout)
         effect = apply_decision(task, decision)
         self._write_escalation(task, issue, decision, effect, reply)
@@ -366,6 +369,12 @@ def apply_decision(task: Task, decision: str | None) -> str:
 class _LaneRun:
     task: Task
     future: object
+
+    def wait(self) -> RunResult:
+        try:
+            return self.future.result()
+        except OSError as exc:
+            return RunResult(returncode=1, stderr=f"runner error: {exc!r}")
 
 
 _FRONTMATTER = re.compile(r"\A---\s*\n(.*?)\n---\s*\n", re.DOTALL)
