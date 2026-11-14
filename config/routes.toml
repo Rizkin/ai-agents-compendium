@@ -29,7 +29,7 @@ sandbox = ""
 quota_pattern = "usage limit|rate limit"
 reset_pattern = 'resets?\s+(?:at\s+)?(\d{1,2}:\d{2})'
 available = true
-notes = "-m flag from spec 4.4; live probe result pending a re-run (earlier run used opencode's default model); prompt-as-argument confirmed; stdin flag UNVERIFIED"
+notes = "UNRESOLVED: with the spec 4.4 -m opencode-go/deepseek-v4.1-flash, live probe returns rc 1 'Unexpected server error' (2 probe runs, and Forge's own bin/build call shape with a trivial prompt also fails). An earlier run without -m, on opencode's default model, returned valid JSON (model not confirmed). Re-probe before any Tier 3 use. Prompt-as-argument confirmed; stdin flag UNVERIFIED"
 
 [astra]
 name = "astra"
