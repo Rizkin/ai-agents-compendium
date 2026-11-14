@@ -45,8 +45,16 @@ def main(argv=None, clock=None, route_runner=None) -> int:
     status_parser.add_argument("--routes", type=Path, default=DEFAULT_ROUTES)
     status_parser.add_argument("--pool-config", type=Path, default=DEFAULT_POOL_CONFIG)
     args = parser.parse_args(argv)
+    clock = clock or RealClock()
 
-    if args.command == "run" and args.stop:
+    if args.command == "status":
+        store = JobStore(data_root() / "jobs.sqlite", clock)
+        from compendium.pipeline.runner import status_text
+
+        print(status_text(store))
+        return 0
+
+    if args.stop:
         flag = stop_flag_path()
         flag.parent.mkdir(parents=True, exist_ok=True)
         flag.write_text("", encoding="utf-8")
@@ -54,16 +62,9 @@ def main(argv=None, clock=None, route_runner=None) -> int:
     if not args.stage:
         parser.error("run needs --stage (or --stop)")
 
-    clock = clock or RealClock()
     routes = load_routes(args.routes)
     config = load_pool_config(args.pool_config)
     store = JobStore(data_root() / "jobs.sqlite", clock)
-
-    if args.command == "status":
-        from compendium.pipeline.runner import status_text
-
-        print(status_text(store))
-        return 0
 
     flag = stop_flag_path()
     if flag.exists():
