@@ -42,6 +42,14 @@
 
 **Consequences.** Fixtures in `tests/conftest.py` keep the simplified shape for existing behavior tests; `tests/test_lanes_real_format.py` pins the real shape with a synthetic copy. Notes whose filename lacks the prefix fall back to the full stem.
 
+## ADR: one Opus escalation per Task; only hard errors wait for the user
+
+**Status:** accepted (2026-11-14)
+
+**Decision.** Each Task note carries `escalations:` in its frontmatter (absent = 0, non-digit = 0). A lane failure, timeout or gate FAIL escalates to Opus at most once per Task: the driver reads the counter before calling, and at budget it hard-blocks instead (`status: blocked`, `blocked_reason: "HARD: failed again after its one Opus decision"`, `needs_user: true`, `escalations/<id>.md` with `hard: true`). After a call the counter is incremented; `retry`/`re-tier` relaunch (status `todo`), while `split`/`re-spec`/`park` and an unparseable reply are themselves hard errors with `blocked_reason: "HARD: Opus decided <word>"` — the old `parked` status is gone. Tasks with `needs_user: true` are never launched or re-escalated (`tick`, `_handle_result` and `check_gates` all skip them; independent Tasks keep running), and `_status.md` gains a `## Needs you` section listing each as `- <id>: <blocked_reason>`, omitted when empty.
+
+**Consequences.** The one-decision budget is durable across driver restarts because it lives in the note, not in driver memory; a hard-blocked Task stays put until a human edits the note, and gate FAILs on it are ignored by `check_gates` so nothing loops.
+
 ## Known limitations (follow-up)
 
 - **(a) Leakscan trusts local remote-tracking refs.** The object enumeration excludes everything reachable from `--remotes=<remote>`. If local remote-tracking refs are stale (a push from another machine or checkout updated the remote without a later `git fetch` here, or refs were pruned), a commit that already reached the remote can be missing from the exclusion set — or, worse, a previously pushed secret-bearing commit can be excluded from the scan by a ref that no longer reflects what the remote actually holds. Mitigation: run `git fetch <remote> --prune` before pushing so the exclusion set matches the remote's true state.

@@ -50,7 +50,9 @@ def test_timeout_escalation_names_timeout(one_task):
     opus_prompt = runner.calls[1][0][4]
     assert "timed out" in opus_prompt
     note = (tasks / "C-01.md").read_text()
-    assert "status: parked" in note
+    assert "status: blocked" in note
+    assert 'blocked_reason: "HARD: Opus decided park"' in note
+    assert "needs_user: true" in note
 
 
 def test_re_tier_decision_flips_tier(one_task):
@@ -88,7 +90,7 @@ def test_negation_reply_without_decision_line_does_not_retry(one_task):
     driver = make_driver(tmp_path, tasks, lanes_root, runner, FakeClock())
     driver.tick()
     driver.drain()
-    assert "status: parked" in (tasks / "C-01.md").read_text()
+    assert "status: blocked" in (tasks / "C-01.md").read_text()
     escalation = (tmp_path / "escalations" / "C-01.md").read_text()
     assert "UNPARSEABLE" in escalation
 
@@ -106,12 +108,12 @@ def test_explicit_decision_line_wins_over_mentioned_words(one_task):
     driver.drain()
     opus_prompt = runner.calls[1][0][4]
     assert "DECISION:" in opus_prompt
-    assert "status: parked" in (tasks / "C-01.md").read_text()
+    assert "status: blocked" in (tasks / "C-01.md").read_text()
     escalation = (tmp_path / "escalations" / "C-01.md").read_text()
     assert "decision: park" in escalation
 
 
-def test_unparseable_opus_reply_records_unparseable_and_parks(one_task):
+def test_unparseable_opus_reply_records_unparseable_and_hard_blocks(one_task):
     tmp_path, tasks, lanes_root = one_task
     runner = FakeRunner(
         results=[RunResult(returncode=1), RunResult(stdout="42")]
@@ -121,7 +123,9 @@ def test_unparseable_opus_reply_records_unparseable_and_parks(one_task):
     driver.drain()
     escalation = (tmp_path / "escalations" / "C-01.md").read_text()
     assert "UNPARSEABLE" in escalation
-    assert "status: parked" in (tasks / "C-01.md").read_text()
+    note = (tasks / "C-01.md").read_text()
+    assert "status: blocked" in note
+    assert 'blocked_reason: "HARD: Opus decided unparseable"' in note
 
 
 def test_success_does_not_escalate(one_task):
@@ -161,7 +165,7 @@ def test_park_escalation_records_reason(one_task):
     driver.drain()
     escalation = (tmp_path / "escalations" / "C-01.md").read_text()
     assert "reason: park" in escalation
-    assert "status: parked" in (tasks / "C-01.md").read_text()
+    assert "status: blocked" in (tasks / "C-01.md").read_text()
 
 
 def test_park_reason_is_unparseable_when_reply_has_no_decision(one_task):
@@ -184,4 +188,4 @@ def test_park_reason_keeps_parsed_off_list_word(one_task):
     driver.drain()
     escalation = (tmp_path / "escalations" / "C-01.md").read_text()
     assert "reason: pause" in escalation
-    assert "status: parked" in (tasks / "C-01.md").read_text()
+    assert "status: blocked" in (tasks / "C-01.md").read_text()

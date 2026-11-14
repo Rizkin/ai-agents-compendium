@@ -1,5 +1,7 @@
 import json
 
+import pytest
+
 from compendium.lanes import RunResult, _update_note, parse_task_note, ready_tasks
 from fakes import FakeClock, FakeRunner, make_driver
 from test_lanes_driver import make_lanes
@@ -14,8 +16,18 @@ def write_real_note(
     blocked_by="[]",
     data_gate=None,
     extra_id=None,
+    escalations=None,
+    needs_user=None,
+    blocked_reason=None,
+    blank_line=False,
 ):
     lines = ["---", "type: task", f"status: {status}", "stage: 4", f"tier: {tier}"]
+    if escalations is not None:
+        lines.append(f"escalations: {escalations}")
+    if needs_user is not None:
+        lines.append(f"needs_user: {'true' if needs_user else 'false'}")
+    if blocked_reason is not None:
+        lines.append(f'blocked_reason: "{blocked_reason}"')
     if extra_id:
         lines.append(f"id: {extra_id}")
     lines += [
@@ -28,8 +40,10 @@ def write_real_note(
         "wave: 0",
         "updated: 2026-11-14",
         "---",
-        "Body line.",
     ]
+    if blank_line:
+        lines.append("")
+    lines.append("Body line.")
     path = tasks / filename
     path.write_text("\n".join(lines) + "\n")
     return path
@@ -135,6 +149,133 @@ def test_data_root_override_relocates_gate_lookup(tmp_path, monkeypatch):
     assert [t.id for t in ready_tasks(tasks)] == []
 
 
+def test_new_fields_parse_on_real_format_note(tmp_path, data_root):
+    tasks = tmp_path / "tasks"
+    tasks.mkdir()
+    path = write_real_note(
+        tasks,
+        "C-02-budget.md",
+        escalations=2,
+        needs_user=True,
+        blocked_reason="HARD: Opus decided park",
+    )
+    task = parse_task_note(path)
+    assert task.id == "C-02"
+    assert task.escalations == 2
+    assert task.needs_user is True
+    assert task.blocked_reason == "HARD: Opus decided park"
+
+
+def test_new_fields_default_when_absent(tmp_path, data_root):
+    tasks = tmp_path / "tasks"
+    tasks.mkdir()
+    path = write_real_note(tasks, "C-03-plain.md")
+    task = parse_task_note(path)
+    assert task.escalations == 0
+    assert task.needs_user is False
+    assert task.blocked_reason is None
+
+
+def test_escalations_non_digit_reads_zero_and_needs_user_case(tmp_path, data_root):
+    tasks = tmp_path / "tasks"
+    tasks.mkdir()
+    path = write_real_note(tasks, "C-04-junk.md", escalations="many", needs_user=True)
+    task = parse_task_note(path)
+    assert task.escalations == 0
+    assert task.needs_user is True
+
+
+@pytest.mark.parametrize("blank_line", [False, True])
+def test_update_note_inserts_new_frontmatter_keys(tmp_path, data_root, blank_line):
+    tasks = tmp_path / "tasks"
+    tasks.mkdir()
+    path = write_real_note(tasks, "C-05-insert.md", blank_line=blank_line)
+    task = parse_task_note(path)
+    _update_note(task, "blocked", needs_user=True, blocked_reason="HARD: x", escalations=1)
+    lines = path.read_text().splitlines()
+    closing = lines.index("---", 1)
+    frontmatter = lines[: closing + 1]
+    assert "escalations: 1" in frontmatter
+    assert "needs_user: true" in frontmatter
+    assert 'blocked_reason: "HARD: x"' in frontmatter
+    assert frontmatter[-1] == "---"
+    body = ["", "Body line."] if blank_line else ["Body line."]
+    assert lines[closing + 1 :] == body
+
+
+@pytest.mark.parametrize("blank_line", [False, True])
+def test_update_note_new_keys_reparse_from_frontmatter(tmp_path, data_root, blank_line):
+    tasks = tmp_path / "tasks"
+    tasks.mkdir()
+    path = write_real_note(tasks, "C-07-reparse.md", blank_line=blank_line)
+    task = parse_task_note(path)
+    _update_note(
+        task,
+        "blocked",
+        escalations=1,
+        needs_user=True,
+        blocked_reason="HARD: gate FAIL",
+    )
+    parsed = parse_task_note(path)
+    assert parsed.status == "blocked"
+    assert parsed.escalations == 1
+    assert parsed.needs_user is True
+    assert parsed.blocked_reason == "HARD: gate FAIL"
+
+
+@pytest.mark.parametrize("blank_line", [False, True])
+def test_update_note_replaces_existing_new_frontmatter_keys(
+    tmp_path, data_root, blank_line
+):
+    tasks = tmp_path / "tasks"
+    tasks.mkdir()
+    path = write_real_note(
+        tasks,
+        "C-06-replace.md",
+        escalations=1,
+        needs_user=False,
+        blocked_reason="HARD: old",
+        blank_line=blank_line,
+    )
+    task = parse_task_note(path)
+    _update_note(task, "todo", escalations=2)
+    lines = path.read_text().splitlines()
+    assert lines.count("escalations: 2") == 1
+    assert lines.count("needs_user: false") == 1
+    assert lines.count('blocked_reason: "HARD: old"') == 1
+    assert "escalations: 1" not in lines
+
+
+@pytest.mark.parametrize(
+    ("escalations_raw", "needs_user_raw", "expected"),
+    [
+        ('"7"', '"true"', 7),
+        ("'7'", "'true'", 7),
+        ("7", "true", 7),
+        ('" 7 "', "TRUE", 7),
+    ],
+)
+def test_quoted_and_padded_escalations_and_needs_user_parse(
+    tmp_path, data_root, escalations_raw, needs_user_raw, expected
+):
+    tasks = tmp_path / "tasks"
+    tasks.mkdir()
+    path = tasks / "C-08-quoted.md"
+    path.write_text(
+        "---\n"
+        "id: C-08\n"
+        "status: todo\n"
+        "tier: 2\n"
+        f"escalations: {escalations_raw}\n"
+        f"needs_user: {needs_user_raw}\n"
+        "---\n"
+        "Body.\n"
+    )
+    task = parse_task_note(path)
+    assert task.escalations == expected
+    assert task.needs_user is True
+
+
 def test_wikilink_values_do_not_break_parsing(tmp_path, data_root):
     tasks = tmp_path / "tasks"
     tasks.mkdir()
@@ -187,7 +328,7 @@ def test_escalation_file_uses_short_id(tmp_path, data_root):
     driver.tick()
     driver.drain()
     assert (tmp_path / "escalations" / "Z-01.md").exists()
-    assert "status: parked" in (tasks / "Z-01-proof-dummy.md").read_text()
+    assert "status: blocked" in (tasks / "Z-01-proof-dummy.md").read_text()
 
 
 def test_end_to_end_ready_set_and_launch_command(tmp_path, data_root):
