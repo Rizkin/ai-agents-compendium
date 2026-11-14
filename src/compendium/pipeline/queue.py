@@ -148,6 +148,13 @@ class JobStore:
             ).fetchone()
             return row is not None
 
+    def output(self, key: str) -> str | None:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT output FROM jobs WHERE key = ?", (key,)
+            ).fetchone()
+            return None if row is None else row[0]
+
     def record_failure(self, key: str, route: str, errors) -> None:
         message = "; ".join(errors)
         with self._lock:
