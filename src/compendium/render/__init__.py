@@ -49,7 +49,11 @@ def build_blocks_html(blocks: Sequence[Block]) -> str:
 html, body {{ margin: 0; background: {PALETTE.background}; }}
 body {{ color: {PALETTE.text}; font-family: monospace; padding: {PAGE_PADDING}; }}
 .block {{ background: {PALETTE.panels}; padding: 10pt 12pt; margin: 0 0 10pt; page-break-inside: avoid; }}
-{"".join(f".{_class_name(block_type)} {{ {block_css(block_type)} }}" for block_type in TEMPLATES)}
+{"".join(
+    f".{_class_name(block_type)} {{ {block_css(block_type)} }} "
+    f".{_class_name(block_type)} .label {{ color: {TEMPLATES[block_type].accent}; }}"
+    for block_type in TEMPLATES
+)}
 .label {{ display: block; font-size: 8pt; letter-spacing: 0.06em; margin-bottom: 4pt; }}
 p {{ margin: 0; font-size: 10pt; line-height: 1.45; }}
 .meta {{ color: {PALETTE.supporting}; font-size: 9pt; margin-top: 4pt; }}
