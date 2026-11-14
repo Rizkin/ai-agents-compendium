@@ -78,6 +78,24 @@ def test_variant_a_difference_probes(tmp_path):
     ]
 
 
+def test_step_ab_second_difference_stops_at_box_edge(tmp_path):
+    metrics = run_spike(tmp_path, variant="ab", probes=["20,36", "120,36"])
+    raster = metrics["regions"][2]
+    assert raster["variants"]["ab"]["probes"] == [
+        [20.0, 36.0, [0, 0, 0]],
+        [120.0, 36.0, [0, 0, 0]],
+    ]
+
+
+def test_keep_light_second_difference_stops_at_box_edge(tmp_path):
+    metrics = run_spike(tmp_path, variant="keep_light", probes=["20,36", "120,36"])
+    raster = metrics["regions"][2]
+    assert raster["variants"]["keep_light"]["probes"] == [
+        [20.0, 36.0, [16, 24, 48]],
+        [120.0, 36.0, [16, 24, 48]],
+    ]
+
+
 def test_contrast_wcag_reference_pairs(tmp_path):
     from synthetic_pdf import PAGE_H, PAGE_W, build_wcag_book
 
