@@ -9,9 +9,11 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from compendium.config import gate_path
+from compendium.lanes import parse_reset_time
 from compendium.pipeline.validate import validate
 
 POLL_INTERVAL_S = 0.05
+PAUSE_WAIT_SLICE_S = 30.0
 DEFAULT_STATUS_INTERVAL_S = 300.0
 
 
@@ -51,7 +53,7 @@ class Runner:
                 if not eligible:
                     if not self.store.has_queued(self.stage, self.sample_only):
                         break
-                    self.clock.sleep(POLL_INTERVAL_S)
+                    self._wait_for_a_route()
                     self._write_status_if_due()
                     continue
                 job = self.store.claim_next(self.stage, self.sample_only)
@@ -74,6 +76,18 @@ class Runner:
     def _stop_requested(self) -> bool:
         return self.stop_path is not None and self.stop_path.exists()
 
+    def _wait_for_a_route(self) -> None:
+        ends = [
+            state.paused_until
+            for state in self.pool.states.values()
+            if state.paused()
+        ]
+        target = min(ends) if ends else self.clock.now() + POLL_INTERVAL_S
+        while self.clock.now() < target and not self._stop_requested():
+            step = min(PAUSE_WAIT_SLICE_S, target - self.clock.now())
+            if step > 0:
+                self.clock.sleep(step)
+
     def _reap(self, futures) -> None:
         for future in [f for f in futures if f.done()]:
             future.result()
@@ -83,6 +97,9 @@ class Runner:
         errors = ()
         try:
             outcome = self.pool.call_route(route_name, job.prompt)
+            if outcome.kind == "quota":
+                self._apply_quota_backoff(route_name, outcome.text, job)
+                return
             if outcome.kind == "reply":
                 errors = validate(job.job_type, outcome.output)
                 if not errors:
@@ -91,6 +108,13 @@ class Runner:
             self._handle_failure(job, route_name, errors or outcome.errors)
         finally:
             self.pool.release_slot(route_name)
+
+    def _apply_quota_backoff(self, route_name, reply_text, job) -> None:
+        until = parse_reset_time(reply_text, self.clock.now())
+        if until is None:
+            until = self.clock.now() + self.pool.config.quota_pause_default_s
+        self.pool.note_quota(route_name, until)
+        self.store.requeue(job.key)
 
     def _handle_failure(self, job, route_name, errors) -> None:
         self.store.record_failure(job.key, route_name, errors)

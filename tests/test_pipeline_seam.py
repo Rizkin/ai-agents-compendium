@@ -9,8 +9,9 @@ import time
 from pathlib import Path
 
 import pipeline_fixtures  # noqa: F401  registers the synthetic "synth" validator
-from compendium.lanes import RealClock
-from compendium.pipeline.queue import JobStore
+from compendium.lanes import RealClock, RunResult, parse_reset_time
+from compendium.pipeline.queue import JobStore, job_key
+from fakes import FakeClock
 
 FAKE_ROUTE = Path(__file__).resolve().parent / "pipeline_fake_route.py"
 REPO = Path(__file__).resolve().parents[1]
@@ -54,6 +55,8 @@ def route_argv(name):
     argv = [sys.executable, "-I", str(FAKE_ROUTE)]
     if name == "opus":
         argv.append("--opus")
+    elif name == "glm":
+        argv.append("--glm")
     return argv
 
 
@@ -249,6 +252,89 @@ def test_token_bucket_spaces_calls(tmp_path, monkeypatch):
     gaps = [b - a for a, b in itertools.pairwise(stamps)]
     assert min(gaps) >= 0.45
     assert stamps[-1] - stamps[0] >= 1.4
+
+
+class ScriptedRouteRunner:
+    """In-process stand-in for the route process boundary; the haiku route hits
+    its quota on the first call, every other call is a valid reply."""
+
+    def __init__(self, clock):
+        self.clock = clock
+        self.calls = []
+
+    def run(self, cmd, cwd, env=None, timeout=None, stdin_text=None):
+        self.calls.append({"route": "glm" if "--glm" in cmd else "haiku",
+                           "t": self.clock.now(), "stdin": stdin_text, "cmd": cmd})
+        self.clock.sleep(10.0)
+        prompt = stdin_text or ""
+        if self.calls[-1]["route"] == "haiku" and "@QUOTA@" in prompt and len(
+            [c for c in self.calls if c["route"] == "haiku"]
+        ) == 1:
+            return RunResult(returncode=0, stdout="usage limit reached. plan resets at 03:00")
+        return RunResult(
+            returncode=0, stdout='{"answer": "ok", "prompt_chars": %d}' % len(prompt)
+        )
+
+
+def test_quota_reply_pauses_route_until_reset_and_other_route_keeps_working(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setenv("COMPENDIUM_DATA", str(tmp_path / "data"))
+    clock = FakeClock()
+    routes = make_routes(tmp_path, worker_names=("haiku", "glm"))
+    pool_cfg = make_pool_config(tmp_path, worker_routes=("haiku", "glm"))
+    store = make_store(tmp_path)
+    store.enqueue(stage="s1", job_type="synth", prompt_version="v1",
+                  prompt="@QUOTA@ synthetic job", inputs={"n": 1})
+    store.enqueue(stage="s1", job_type="synth", prompt_version="v1",
+                  prompt="@OK@ healthy synthetic job", inputs={"n": 2})
+    reset = parse_reset_time("usage limit reached. plan resets at 03:00", clock.now())
+    from compendium.pipeline.cli import main
+
+    runner = ScriptedRouteRunner(clock)
+    exit_code = main(
+        ["run", "--stage", "s1", "--routes", str(routes), "--pool-config", str(pool_cfg)],
+        clock=clock,
+        route_runner=runner,
+    )
+    assert exit_code == 0
+    assert store.counts("s1")["done"] == 2
+    assert store.job_route(job_key("synth", "v1", {"n": 1})) == "glm"
+    assert store.attempts(job_key("synth", "v1", {"n": 1})) == 0
+    assert store.route_pause("haiku") == reset
+    haiku_calls = [c for c in runner.calls if c["route"] == "haiku"]
+    glm_calls = [c for c in runner.calls if c["route"] == "glm"]
+    assert len(haiku_calls) == 1
+    assert haiku_calls[0]["t"] < reset
+    assert glm_calls
+    assert all(c["t"] < reset for c in glm_calls)
+
+
+def test_paused_route_stays_silent_until_reset_time(tmp_path, monkeypatch):
+    monkeypatch.setenv("COMPENDIUM_DATA", str(tmp_path / "data"))
+    clock = FakeClock()
+    routes = make_routes(tmp_path, worker_names=("haiku",))
+    pool_cfg = make_pool_config(tmp_path, worker_routes=("haiku",))
+    store = make_store(tmp_path)
+    for n in range(2):
+        store.enqueue(stage="s1", job_type="synth", prompt_version="v1",
+                      prompt="@QUOTA@ synthetic job", inputs={"n": n})
+    reset = parse_reset_time("usage limit reached. plan resets at 03:00", clock.now())
+    from compendium.pipeline.cli import main
+
+    runner = ScriptedRouteRunner(clock)
+    exit_code = main(
+        ["run", "--stage", "s1", "--routes", str(routes), "--pool-config", str(pool_cfg)],
+        clock=clock,
+        route_runner=runner,
+    )
+    assert exit_code == 0
+    assert store.counts("s1")["done"] == 2
+    haiku_calls = [c for c in runner.calls if c["route"] == "haiku"]
+    assert len(haiku_calls) == 3
+    assert haiku_calls[0]["t"] < reset
+    assert all(call["t"] >= reset for call in haiku_calls[1:])
+    assert all(store.attempts(job_key("synth", "v1", {"n": n})) == 0 for n in range(2))
 
 
 def test_killed_run_resumes_without_loss_or_double_run(tmp_path, monkeypatch):

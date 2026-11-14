@@ -155,6 +155,34 @@ class JobStore:
             ).fetchone()
             return None if row is None else row[0]
 
+    def job_route(self, key: str) -> str | None:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT route FROM jobs WHERE key = ?", (key,)
+            ).fetchone()
+            return None if row is None else row[0]
+
+    def attempts(self, key: str) -> int:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT attempts FROM jobs WHERE key = ?", (key,)
+            ).fetchone()
+            return 0 if row is None else row[0]
+
+    def route_pause(self, name: str) -> float:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT paused_until FROM route_state WHERE name = ?", (name,)
+            ).fetchone()
+            return 0.0 if row is None else row[0]
+
+    def requeue(self, key: str) -> None:
+        with self._lock:
+            self._conn.execute(
+                "UPDATE jobs SET state = 'queued' WHERE key = ?", (key,)
+            )
+            self._conn.commit()
+
     def record_failure(self, key: str, route: str, errors) -> None:
         message = "; ".join(errors)
         with self._lock:
