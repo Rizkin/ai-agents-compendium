@@ -548,10 +548,6 @@ def _update_note(
         line.startswith("blocked_reason:") for line in lines
     ):
         missing.append(f'blocked_reason: "{blocked_reason}"')
-    if blocked_reason is not None and not any(
-        line.startswith("blocked_reason:") for line in lines
-    ):
-        missing.append(f'blocked_reason: "{blocked_reason}"')
     if relaunches is not None and not any(
         line.startswith("lane_relaunches:") for line in lines
     ):
