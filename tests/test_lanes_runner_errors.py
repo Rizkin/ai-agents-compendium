@@ -71,10 +71,11 @@ def test_escalation_runner_exception_does_not_propagate(vault):
     driver.tick()
     driver.drain()
     escalation = (tmp_path / "escalations" / "C-01.md").read_text()
-    assert "UNPARSEABLE" in escalation
+    assert "Opus call failed, rc=127" in escalation
+    assert "claude binary missing" in escalation
     note = (tasks / "C-01.md").read_text()
-    assert "status: blocked" in note
-    assert "needs_user: true" in note
+    assert "status: blocked" not in note
+    assert "needs_user: true" not in note
 
 
 def test_timeout_kills_grandchild(tmp_path):
