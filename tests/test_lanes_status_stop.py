@@ -8,7 +8,7 @@ from test_lanes_driver import make_lanes
 
 def test_status_written_first_tick_then_every_interval(vault):
     tmp_path, tasks, lanes_root = vault
-    write_task(tasks, "C-01", tier=1)  # refused, nothing launches
+    write_task(tasks, "C-01", tier=1)
     make_lanes(tmp_path, 5)
     runner = FakeRunner()
     clock = FakeClock()
