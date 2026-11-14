@@ -7,14 +7,13 @@ from compendium.render.theme import PALETTE
 
 RENDER_SCALE = 2
 
-# Theme tokens, written out as literals so the test does not import them.
-BACKGROUND = (11, 16, 32)  # #0B1020
-PANELS = (25, 35, 57)  # #192339
-LIME = (199, 255, 56)  # #C7FF38
-CYAN = (56, 219, 255)  # #38DBFF
-CORAL = (255, 102, 138)  # #FF668A
-VIOLET = (185, 154, 255)  # #B99AFF
-SUPPORTING = (185, 197, 217)  # #B9C5D9
+BACKGROUND = (11, 16, 32)
+PANELS = (25, 35, 57)
+LIME = (199, 255, 56)
+CYAN = (56, 219, 255)
+CORAL = (255, 102, 138)
+VIOLET = (185, 154, 255)
+SUPPORTING = (185, 197, 217)
 
 BLOCK_LABELS = (
     "ORIGINAL",
@@ -189,6 +188,33 @@ def fixture_blocks():
 def colour_present(image, rgb, tol=3):
     counts = image.getcolors(maxcolors=1 << 24)
     return any(all(abs(c - v) <= tol for c, v in zip(colour, rgb)) for _, colour in counts)
+
+
+BLOCK_ACCENTS = {
+    "ORIGINAL": SUPPORTING,
+    "ADDED": VIOLET,
+    "DELTA": VIOLET,
+    "CURRENT STATE": CYAN,
+    "WEB SUPPLEMENT": CYAN,
+    "DATED": SUPPORTING,
+    "PARTIAL": CORAL,
+    "UNVERIFIED": CORAL,
+    "UNRESOLVED": CORAL,
+}
+
+
+@pytest.mark.local
+@pytest.mark.parametrize("block_type", sorted(BLOCK_ACCENTS))
+def test_each_block_type_prints_its_own_accent(tmp_path, block_type):
+    block = next(b for b in fixture_blocks() if b.block_type == block_type)
+    out = tmp_path / "accent.pdf"
+    render.blocks([block], out)
+    pdf = pdfium.PdfDocument(out)
+    image = pdf[0].render(scale=RENDER_SCALE).to_pil().convert("RGB")
+    pdf.close()
+    assert colour_present(image, BLOCK_ACCENTS[block_type]), (
+        f"{block_type} accent missing from its own rendered block"
+    )
 
 
 @pytest.mark.local
