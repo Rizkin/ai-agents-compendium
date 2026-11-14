@@ -161,6 +161,8 @@ class ProbeResult:
     quota_line: str = ""
     reset_hint: str = ""
     auth_ok: bool = False
+    env_passed: tuple[str, ...] = ()  # names only, never values
+    env_removed: tuple[str, ...] = ()
 
 
 def probe(route, runner, clock, cwd=None, env=None, prompt=PROBE_PROMPT, timeout=PROBE_TIMEOUT_S):
@@ -171,7 +173,8 @@ def probe(route, runner, clock, cwd=None, env=None, prompt=PROBE_PROMPT, timeout
 
 
 def probe_full(route, runner, clock, cwd=None, env=None, prompt=PROBE_PROMPT, timeout=PROBE_TIMEOUT_S):
-    child_env = route_env(route, os.environ if env is None else env)
+    parent_env = os.environ if env is None else env
+    child_env = route_env(route, parent_env)
     argv = list(route.argv)
     stdin_text = prompt if route.stdin_prompt else None
     if not route.stdin_prompt:
@@ -181,10 +184,12 @@ def probe_full(route, runner, clock, cwd=None, env=None, prompt=PROBE_PROMPT, ti
         argv, cwd if cwd is not None else Path.cwd(), child_env, timeout, stdin_text
     )
     latency = clock.now() - started
-    return run_result, _judge(route, run_result, latency)
+    env_passed = tuple(sorted(child_env))
+    env_removed = tuple(sorted(set(parent_env) - set(child_env)))
+    return run_result, _judge(route, run_result, latency, env_passed, env_removed)
 
 
-def _judge(route, run_result, latency) -> ProbeResult:
+def _judge(route, run_result, latency, env_passed=(), env_removed=()) -> ProbeResult:
     combined = run_result.stdout + "\n" + run_result.stderr
     quota_match = route.quota_re.search(combined)
     quota_line = ""
@@ -206,6 +211,8 @@ def _judge(route, run_result, latency) -> ProbeResult:
         quota_line=quota_line,
         reset_hint=reset_hint,
         auth_ok=run_result.returncode == 0 and quota_match is None and not run_result.timed_out,
+        env_passed=env_passed,
+        env_removed=env_removed,
     )
 
 

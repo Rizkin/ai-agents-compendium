@@ -2,7 +2,7 @@ import json
 import os
 import re
 import tomllib
-from dataclasses import replace
+from dataclasses import asdict, replace
 
 import pytest
 
@@ -114,7 +114,7 @@ def test_json_after_banner_brace_is_valid(tmp_path):
 
 
 def test_nested_object_reply_is_judged_on_top_level_keys(tmp_path):
-    nested = f'banner\n{{"status": "ok", "route": "glm", "meta": {{"n": 1}}}}\n'
+    nested = 'banner\n{"status": "ok", "route": "glm", "meta": {"n": 1}}\n'
     runner = RecordingRunner(RunResult(returncode=0, stdout=nested))
     result = probe(cli_route(tmp_path), runner, FakeClock(), cwd=tmp_path)
     assert result.json_valid is True
@@ -184,6 +184,23 @@ def test_child_env_has_no_forbidden_keys(monkeypatch, tmp_path):
     env = runner.calls[0]["env"]
     assert "FAKE_KEY_123" not in env.values()
     assert not {"OPENAI_API_KEY", "ANTHROPIC_API_KEY", "ZAI_API_KEY", "MY_SERVICE_TOKEN"} & set(env)
+
+
+def test_probe_record_names_env_removed_and_passed_by_name_only(monkeypatch, tmp_path):
+    for name in ("OPENAI_API_KEY", "MY_SERVICE_TOKEN", "EXTRA_TOOL_VAR"):
+        monkeypatch.setenv(name, f"SECRET_VALUE_FOR_{name}")
+    runner = RecordingRunner()
+    result = probe(cli_route(tmp_path), runner, FakeClock(), cwd=tmp_path)
+    child_env = runner.calls[0]["env"]
+    assert result.env_passed == tuple(sorted(child_env))
+    assert "OPENAI_API_KEY" in result.env_removed
+    assert "MY_SERVICE_TOKEN" in result.env_removed
+    assert "EXTRA_TOOL_VAR" in result.env_removed
+    record = json.dumps(asdict(result))
+    for secret in ("SECRET_VALUE_FOR_OPENAI_API_KEY", "SECRET_VALUE_FOR_MY_SERVICE_TOKEN",
+                   "SECRET_VALUE_FOR_EXTRA_TOOL_VAR"):
+        assert secret not in record
+    assert all("SECRET_VALUE" not in name for name in result.env_removed + result.env_passed)
 
 
 def multi_route_toml(tmp_path, names, script="good.sh"):
