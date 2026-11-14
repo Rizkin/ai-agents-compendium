@@ -6,7 +6,7 @@ import pytest
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
 
-@pytest.mark.parametrize("tool", ["lanes", "leakscan"])
+@pytest.mark.parametrize("tool", ["lanes", "leakscan", "recon"])
 def test_tool_wrapper_help(tool):
     script = REPO_ROOT / "tools" / tool
     proc = subprocess.run(
