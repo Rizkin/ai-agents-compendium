@@ -1,0 +1,92 @@
+# Route definitions (spec 4.4). Command shapes and env var names only; never secrets.
+# The live proof run is a separate lane step; gaps marked UNVERIFIED are confirmed there.
+
+[glm]
+name = "glm"
+argv = ["claude-zai", "-p", "--model", "GLM-5.3"]
+model = "GLM-5.3"
+stdin_prompt = true
+tools_off = false
+single_turn = true
+auth_mode = "zai-plan"
+env_allow = []
+sandbox = ""
+quota_pattern = "usage limit"
+reset_pattern = 'resets?\s+(?:at\s+)?(\d{1,2}:\d{2})'
+available = true
+notes = "wrapper flags UNVERIFIED until live run"
+
+[opencode]
+name = "opencode"
+argv = ["opencode", "run"]
+model = "deepseek-v4.1-flash"
+stdin_prompt = false
+tools_off = false
+single_turn = true
+auth_mode = "provider-plan"
+env_allow = []
+sandbox = ""
+quota_pattern = "usage limit|rate limit"
+reset_pattern = 'resets?\s+(?:at\s+)?(\d{1,2}:\d{2})'
+available = true
+notes = "prompt-as-arg assumed; stdin flag UNVERIFIED"
+
+[command-code]
+name = "command-code"
+argv = ["bwrap", "--ro-bind", "/", "/", "--", "command-code", "--scope", "forge", "-p"]
+model = "default"
+stdin_prompt = true
+tools_off = false
+single_turn = true
+auth_mode = "claude-plan"
+env_allow = []
+sandbox = "bubblewrap"
+quota_pattern = "usage limit"
+reset_pattern = 'resets?\s+(?:at\s+)?(\d{1,2}:\d{2})'
+available = true
+notes = "bubblewrap flags UNVERIFIED; route unavailable if bwrap missing"
+
+[astra]
+name = "astra"
+argv = ["codex", "exec", "--model", "gpt-6.1-sol", "-"]
+model = "gpt-6.1-sol"
+stdin_prompt = true
+tools_off = false
+single_turn = true
+auth_mode = "chatgpt-login"
+env_allow = []
+sandbox = ""
+quota_pattern = "usage limit"
+reset_pattern = 'resets?\s+(?:at\s+)?(\d{1,2}:\d{2})'
+available = true
+notes = "GPT-6 Astra slug UNRESOLVED; gpt-6.1-sol kept until found"
+
+[opus]
+name = "opus"
+argv = ["claude", "-p", "--model", "opus"]
+model = "opus"
+stdin_prompt = true
+tools_off = false
+single_turn = true
+auth_mode = "claude-plan"
+env_allow = []
+sandbox = ""
+quota_pattern = "usage limit"
+reset_pattern = 'resets?\s+(?:at\s+)?(\d{1,2}:\d{2})'
+available = true
+notes = "print mode is single-turn; tools-off flag UNVERIFIED"
+
+[haiku]
+name = "haiku"
+argv = ["claude", "-p", "--model", "haiku"]
+model = "haiku"
+stdin_prompt = true
+tools_off = false
+single_turn = true
+auth_mode = "claude-plan"
+env_allow = []
+sandbox = ""
+quota_pattern = "usage limit"
+reset_pattern = 'resets?\s+(?:at\s+)?(\d{1,2}:\d{2})'
+available = true
+notes = "print mode is single-turn; tools-off flag UNVERIFIED"
