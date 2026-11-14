@@ -320,6 +320,42 @@ def test_collect_sitemap_urls_counts_malformed_and_html_200_as_errors():
     assert scan.urls == ()
 
 
+def test_crawl_seed_resolves_rendered_links_against_rendered_final_url():
+    origin = "http://example.invalid"
+    static_fetcher = FakeFetcher(
+        {
+            origin + "/robots.txt": page(
+                origin + "/robots.txt",
+                "User-agent: *\nDisallow:\n",
+                content_type="text/plain",
+            ),
+            origin + "/start": page(
+                origin + "/start",
+                "<div id='app'></div><script>render()</script>",
+            ),
+            origin + "/docs/page.html": page(
+                origin + "/docs/page.html", "<p>rendered link target</p>"
+            ),
+        }
+    )
+    render_fetcher = FakeFetcher(
+        {
+            origin + "/start": page(
+                origin + "/docs/index.html", "<a href='page.html'>page</a>"
+            ),
+        }
+    )
+    crawl_seed(
+        "W99",
+        origin + "/start",
+        static_fetcher,
+        rate_s=0,
+        render_fetcher=render_fetcher,
+    )
+    assert origin + "/docs/page.html" in static_fetcher.calls
+    assert origin + "/page.html" not in static_fetcher.calls
+
+
 def test_crawl_seed_checks_each_redirect_hop_against_scope():
     origin = "http://example.invalid"
     fetcher = FakeFetcher(
@@ -594,6 +630,26 @@ def test_collect_sitemap_urls_follows_sitemap_redirects():
     )
     assert origin + "/moved.xml" in fetcher.calls
     assert scan.urls == (origin + "/a.html",)
+
+
+def test_collect_sitemap_urls_resolves_locs_against_redirected_sitemap_url():
+    origin = "https://example.invalid"
+    fetcher = FakeFetcher(
+        {
+            origin + "/root.xml": page(
+                origin + "/root.xml", status=302, location="/maps/index.xml"
+            ),
+            origin + "/maps/index.xml": page(
+                origin + "/maps/index.xml",
+                "<urlset><url><loc>child.xml</loc></url></urlset>",
+                content_type="application/xml",
+            ),
+        }
+    )
+    scan = collect_sitemap_urls(
+        [origin + "/root.xml"], fetcher, seed_url=origin + "/"
+    )
+    assert scan.urls == (origin + "/maps/child.xml",)
 
 
 def test_collect_sitemap_urls_rejects_out_of_scope_redirect_target():

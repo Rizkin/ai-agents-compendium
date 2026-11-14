@@ -125,6 +125,10 @@ class PlaywrightFetcher:
         self._guard = guard
         self._pace = pace
 
+    def reset_request_policy(self) -> None:
+        self._guard = None
+        self._pace = None
+
     def _route_request(self, route) -> None:
         url = route.request.url
         if self._guard is not None and not self._guard(url):

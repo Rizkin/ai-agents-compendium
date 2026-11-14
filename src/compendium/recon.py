@@ -219,7 +219,7 @@ def collect_sitemap_urls(
             else:
                 errors += 1
             continue
-        document = parse_sitemap(fetched.body, url)
+        document = parse_sitemap(fetched.body, _final_url(fetched, url))
         if document.kind == "unknown":
             errors += 1
             continue
@@ -507,6 +507,15 @@ def crawl_seed(
     )
     origin = origin_of(seed)
     robots_url = origin + "/robots.txt"
+
+    def pace(_url: str) -> None:
+        limiter.pause()
+
+    for candidate_fetcher in (fetcher, render_fetcher):
+        reset = getattr(candidate_fetcher, "reset_request_policy", None)
+        if reset is not None:
+            reset()
+
     robots = fetch_robots(robots_url, limited, user_agent)
 
     def guard(url: str) -> bool:
@@ -515,7 +524,7 @@ def crawl_seed(
     for candidate_fetcher in (fetcher, render_fetcher):
         install = getattr(candidate_fetcher, "set_request_policy", None)
         if install is not None:
-            install(guard, limiter.pause)
+            install(guard, pace)
 
     sitemaps = [urljoin(robots_url, entry) for entry in robots.sitemaps]
     if not sitemaps:
@@ -592,6 +601,7 @@ def crawl_seed(
             login_urls.append(final_url)
             continue
         body = page.body
+        link_base = final_url
         rendered_applied = False
         if render_limited is not None:
             try:
@@ -608,6 +618,7 @@ def crawl_seed(
                     continue
                 else:
                     body = rendered.body
+                    link_base = rendered_final
                     rendered_applied = True
         wants_render = (
             needs_render(page.body, body)
@@ -618,7 +629,7 @@ def crawl_seed(
             js_only += 1
             js_urls.append(final_url)
         for href in probe_html(body).links:
-            linked = urljoin(final_url, href)
+            linked = urljoin(link_base, href)
             if urlsplit(linked).scheme in ("http", "https"):
                 offer(linked)
 

@@ -201,6 +201,131 @@ def test_playwright_fetch_records_every_redirect_hop(monkeypatch):
     assert fetched.chain == (start, mid, final)
 
 
+class _RoutedContext:
+    def __init__(self, sites):
+        self.sites = sites
+        self.handler = None
+        self.dispatched = []
+        self.closed = False
+
+    def route(self, _pattern, handler):
+        self.handler = handler
+
+    def new_page(self):
+        return _RoutedPage(self)
+
+    def dispatch(self, url):
+        response, _html = self.sites.get(url, (None, ""))
+        if self.handler is not None:
+            route = _Route(url)
+            self.handler(route)
+            self.dispatched.append(route)
+            if route.aborted:
+                return None
+        if response is None:
+            return _Response(
+                url,
+                status=404,
+                headers={"content-type": "text/plain"},
+                body=b"",
+            )
+        return response
+
+    def close(self):
+        self.closed = True
+
+
+class _RoutedPage:
+    def __init__(self, context):
+        self._context = context
+        self.url = None
+
+    def goto(self, url, **_kwargs):
+        response = self._context.dispatch(url)
+        if response is None:
+            raise RuntimeError(f"blocked {url}")
+        self.url = url
+        return response
+
+    def content(self):
+        return self._context.sites[self.url][1]
+
+
+class _RoutedBrowser:
+    def __init__(self, sites):
+        self.sites = sites
+        self.contexts = []
+        self.closed = False
+
+    def new_context(self, **_kwargs):
+        context = _RoutedContext(self.sites)
+        self.contexts.append(context)
+        return context
+
+    def close(self):
+        self.closed = True
+
+
+def _site_page(body="", *, content_type="text/html", status=200):
+    return (
+        _Response(
+            "", status=status, headers={"content-type": content_type}, body=body.encode()
+        ),
+        body,
+    )
+
+
+def test_crawl_seed_runs_playwright_route_pacing_end_to_end(monkeypatch):
+    from compendium.recon import crawl_seed
+    from compendium.recon_fetchers import PlaywrightFetcher
+
+    origin = "http://example.invalid"
+    sites = {
+        origin + "/robots.txt": _site_page(
+            "User-agent: *\nDisallow:\n", content_type="text/plain"
+        ),
+        origin + "/": _site_page("<a href='/next.html'>next</a>"),
+        origin + "/next.html": _site_page("<p>next</p>"),
+    }
+    browser = _RoutedBrowser(sites)
+    install_fake_playwright(monkeypatch, browser)
+    slept = []
+    report = crawl_seed(
+        "W99",
+        origin + "/",
+        PlaywrightFetcher(),
+        rate_s=0.25,
+        sleep=slept.append,
+    )
+
+    assert report.counts["fetched"] == 2
+    urls = [route.request.url for context in browser.contexts for route in context.dispatched]
+    assert origin + "/next.html" in urls
+    assert all(route.continued for context in browser.contexts for route in context.dispatched)
+    assert slept
+
+
+def test_playwright_fetcher_resets_request_policy_between_seeds(monkeypatch):
+    from compendium.recon import crawl_seed
+    from compendium.recon_fetchers import PlaywrightFetcher
+
+    sites = {}
+    for origin in ("http://a.invalid", "http://b.invalid"):
+        sites[origin + "/robots.txt"] = _site_page(
+            "User-agent: *\nDisallow:\n", content_type="text/plain"
+        )
+        sites[origin + "/"] = _site_page("<p>synthetic landing page</p>")
+    browser = _RoutedBrowser(sites)
+    install_fake_playwright(monkeypatch, browser)
+    fetcher = PlaywrightFetcher()
+
+    first = crawl_seed("A", "http://a.invalid/", fetcher, rate_s=0)
+    second = crawl_seed("B", "http://b.invalid/", fetcher, rate_s=0)
+
+    assert first.counts["fetched"] == 1
+    assert second.counts["fetched"] == 1
+
+
 def test_playwright_fetch_aborts_blocked_requests_and_paces_allowed_ones(monkeypatch):
     from compendium.recon_fetchers import PlaywrightFetcher
 
