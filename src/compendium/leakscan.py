@@ -46,6 +46,10 @@ SECRET_PATTERNS = [
     re.compile(r"\bgh[pousr]_[A-Za-z0-9]{20,}"),
     re.compile(r"\bgithub_pat_[A-Za-z0-9_]{20,}"),
     re.compile(r"\bxox[abps]-[A-Za-z0-9-]{10,}"),
+    re.compile(r"\bsk-ant-[A-Za-z0-9_-]{20,}"),
+    re.compile(r"\bsk-proj-[A-Za-z0-9_-]{20,}"),
+    re.compile(r"\bsk-or-v1-[A-Za-z0-9]{20,}"),
+    re.compile(r"\bsk-[A-Za-z0-9]{32,}"),
     re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----"),
 ]
 
@@ -197,7 +201,6 @@ def cmd_hook(repo: Path, remote: str) -> int:
         if cmd_check_objects(repo, local_sha, [f"--remotes={remote}"]):
             status = 1
     return status
-    return 0
 
 
 def cmd_install(repo: Path) -> int:

@@ -83,6 +83,12 @@ def write_json(root, name, payload):
 
 SECRET = "ANTHROPIC_" + "API_KEY=" + "sk-" + "ant-probably-real-key-" + "0123456789abcdef"
 
+ALNUM = "abcdefghijklmnopqrstuvwxyz0123456789"
+
+
+def runtime_key(head: str, length: int) -> str:
+    return head + (ALNUM * 4)[:length]
+
 SHINGLE_SENTENCE = (
     "synthetic fixture sentence with exactly twelve plain english words inside it now"
 )
@@ -146,6 +152,27 @@ def test_hash_from_denylist_is_blocked(repo, monkeypatch, tmp_path):
 def test_secret_is_blocked(repo):
     head = commit_file(repo, "ci.env", SECRET + "\n")
     assert main(["check", "--base", git(repo, "rev-parse", "HEAD~1"), "--head", head]) == 1
+
+
+@pytest.mark.parametrize(
+    "head,length",
+    [
+        ("sk-" + "ant-", 24),
+        ("sk-" + "proj-", 24),
+        ("sk-" + "or-" + "v1-", 24),
+        ("sk-", 32),
+    ],
+    ids=["ant", "proj", "or-v1", "generic"],
+)
+def test_bare_secret_key_shapes_are_blocked(repo, head, length):
+    key = runtime_key(head, length)
+    tip = commit_file(repo, "ci.env", key + "\n")
+    assert main(["check", "--base", git(repo, "rev-parse", "HEAD~1"), "--head", tip]) == 1
+
+
+def test_plain_words_starting_with_sk_are_allowed(repo):
+    tip = commit_file(repo, "req.txt", "pip install sk-learn\nlabel = sk-1\n")
+    assert main(["check", "--base", git(repo, "rev-parse", "HEAD~1"), "--head", tip]) == 0
 
 
 def test_missing_denylist_still_applies_path_and_secret_rules(repo, monkeypatch, tmp_path):
