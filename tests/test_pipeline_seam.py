@@ -2,7 +2,9 @@
 tests/pipeline_fake_route.py. Synthetic fixtures only."""
 
 import json
+import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pipeline_fixtures  # noqa: F401  registers the synthetic "synth" validator
@@ -127,3 +129,85 @@ def test_run_stage_processes_queued_jobs_and_writes_gate(tmp_path, monkeypatch):
     for record in records:
         for part in record["argv"]:
             assert "@OK@" not in part
+
+
+def run_cli_subprocess(stage, routes, pool_cfg):
+    script = Path(__file__).resolve().parent / "pipeline_fixtures.py"
+    return subprocess.Popen(
+        [
+            sys.executable,
+            str(script),
+            "run",
+            "--stage",
+            stage,
+            "--routes",
+            str(routes),
+            "--pool-config",
+            str(pool_cfg),
+        ],
+    )
+
+
+def test_rerun_skips_done_jobs(tmp_path, monkeypatch):
+    monkeypatch.setenv("COMPENDIUM_DATA", str(tmp_path / "data"))
+    monkeypatch.setenv("FAKE_ROUTE_RECORD", str(tmp_path / "argv.jsonl"))
+    routes = make_routes(tmp_path)
+    pool_cfg = make_pool_config(tmp_path)
+    store = make_store(tmp_path)
+    for n in range(2):
+        store.enqueue(
+            stage="s1",
+            job_type="synth",
+            prompt_version="v1",
+            prompt=f"@OK@ synthetic job {n}",
+            inputs={"n": n},
+        )
+    from compendium.pipeline.cli import main
+
+    assert main(["run", "--stage", "s1", "--routes", str(routes),
+                 "--pool-config", str(pool_cfg)]) == 0
+    (tmp_path / "argv.jsonl").unlink()
+    assert main(["run", "--stage", "s1", "--routes", str(routes),
+                 "--pool-config", str(pool_cfg)]) == 0
+    assert read_argv_records(tmp_path) == []
+    assert store.counts("s1")["done"] == 2
+
+
+def test_killed_run_resumes_without_loss_or_double_run(tmp_path, monkeypatch):
+    monkeypatch.setenv("COMPENDIUM_DATA", str(tmp_path / "data"))
+    monkeypatch.setenv("FAKE_ROUTE_RECORD", str(tmp_path / "argv.jsonl"))
+    monkeypatch.setenv("FAKE_SLEEP_S", "0.5")
+    routes = make_routes(tmp_path)
+    pool_cfg = make_pool_config(tmp_path, max_concurrency=1)
+    store = make_store(tmp_path)
+    for n in range(5):
+        store.enqueue(
+            stage="s1",
+            job_type="synth",
+            prompt_version="v1",
+            prompt=f"@OK@ synthetic job {n}",
+            inputs={"n": n},
+        )
+    proc = run_cli_subprocess("s1", routes, pool_cfg)
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        if len(read_argv_records(tmp_path)) >= 2:
+            break
+        time.sleep(0.05)
+    time.sleep(0.1)
+    proc.kill()
+    proc.wait()
+    mid = store.counts("s1")
+    assert 1 <= mid["done"] < 5
+    from compendium.pipeline.cli import main
+
+    assert main(["run", "--stage", "s1", "--routes", str(routes),
+                 "--pool-config", str(pool_cfg)]) == 0
+    final = store.counts("s1")
+    assert final["done"] == 5
+    assert final["queued"] == 0
+    assert final["running"] == 0
+    resumed_after_done = len(read_argv_records(tmp_path))
+    assert main(["run", "--stage", "s1", "--routes", str(routes),
+                 "--pool-config", str(pool_cfg)]) == 0
+    assert len(read_argv_records(tmp_path)) == resumed_after_done
