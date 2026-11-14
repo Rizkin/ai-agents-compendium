@@ -63,12 +63,22 @@ class SubprocessRunner:
 
 
 LANE_COMMAND = ("claude", "-p", "--model", "haiku", "--permission-mode", "auto")
+HEADLESS_LANE_PROMPT = (
+    "You are a headless lane. Never use run_in_background. "
+    "Run bin/build and every long command in the foreground. "
+    "Do not end your turn until the Task is merged or blocked."
+)
 DEFAULT_TASK_TIMEOUT_S = 7200.0
 DEFAULT_TIER_CAPS = {2: 2, 3: 4}
 
 
 def lane_command(task_id: str) -> list[str]:
-    return [*LANE_COMMAND, f"/forge next ai-agents-compendium {task_id}"]
+    return [
+        *LANE_COMMAND,
+        "--append-system-prompt",
+        HEADLESS_LANE_PROMPT,
+        f"/forge next ai-agents-compendium {task_id}",
+    ]
 
 
 class LaneDriver:

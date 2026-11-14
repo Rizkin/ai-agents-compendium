@@ -20,15 +20,17 @@ def test_launch_command_shape_and_lane_assignment(vault):
     driver.tick()
     driver.drain()
     cmd, cwd, env, timeout = runner.calls[0]
-    assert cmd == [
+    assert cmd[:6] == [
         "claude",
         "-p",
         "--model",
         "haiku",
         "--permission-mode",
         "auto",
-        "/forge next ai-agents-compendium C-05",
     ]
+    assert cmd[6] == "--append-system-prompt"
+    assert "Never use run_in_background" in cmd[7]
+    assert cmd[-1] == "/forge next ai-agents-compendium C-05"
     assert cwd == str(lanes_root / "ai-agents-compendium-lane1")
     assert timeout == 7200
     assert env["PATH"].startswith("/opt/nvm/bin:")
