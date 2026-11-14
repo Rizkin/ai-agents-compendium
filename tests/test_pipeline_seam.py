@@ -993,6 +993,41 @@ def test_slot_race_never_runs_a_job_past_the_route_cap(tmp_path, monkeypatch):
     )
 
 
+def test_status_note_is_written_while_every_route_is_paused(tmp_path, monkeypatch):
+    monkeypatch.setenv("COMPENDIUM_DATA", str(tmp_path / "data"))
+    clock = FakeClock()
+    store = make_store(tmp_path)
+    store.enqueue(stage="s1", job_type="synth", prompt_version="v1",
+                  prompt="@OK@ synthetic job", inputs={"n": 1})
+    from compendium.pipeline import runner as runner_module
+    from compendium.pipeline.pool import load_pool_config
+    from compendium.pipeline.runner import Runner
+    from compendium.routes import load_routes
+
+    routes_path = make_routes(tmp_path, worker_names=("haiku",))
+    pool_cfg = load_pool_config(make_pool_config(tmp_path, worker_routes=("haiku",)))
+    pool = Pool(load_routes(routes_path), pool_cfg, FakeRouteRunner(clock), clock,
+                store=store)
+    reset = clock.now() + 1200.0
+    pool.note_quota("haiku", reset)
+    status_path = tmp_path / "status.md"
+    original_status_text = runner_module.status_text
+    write_times = []
+
+    def spy_status_text(store_arg):
+        write_times.append(clock.now())
+        return original_status_text(store_arg)
+
+    monkeypatch.setattr(runner_module, "status_text", spy_status_text)
+    Runner(store, pool, clock, "s1", status_path=status_path,
+           status_interval_s=300.0).run()
+    assert store.counts("s1")["done"] == 1
+    assert write_times, "no status note was written at all"
+    assert any(t < reset for t in write_times), (
+        f"no status write during the pause (reset at {reset}): {write_times}"
+    )
+
+
 def test_killed_run_resumes_without_loss_or_double_run(tmp_path, monkeypatch):
     monkeypatch.setenv("COMPENDIUM_DATA", str(tmp_path / "data"))
     monkeypatch.setenv("FAKE_ROUTE_RECORD", str(tmp_path / "argv.jsonl"))

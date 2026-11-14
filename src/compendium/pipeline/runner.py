@@ -127,8 +127,12 @@ class Runner:
         target = min(ends) if ends else self.clock.now() + POLL_INTERVAL_S
         while self.clock.now() < target and not self._stop_requested():
             step = min(PAUSE_WAIT_SLICE_S, target - self.clock.now())
+            if self.status_path is not None and self.last_status_write is not None:
+                due = self.last_status_write + self.status_interval_s - self.clock.now()
+                step = min(step, max(0.0, due))
             if step > 0:
                 self.clock.sleep(step)
+            self._write_status_if_due()
 
     def _reap(self, futures) -> None:
         for future in [f for f in futures if f.done()]:
