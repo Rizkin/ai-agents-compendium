@@ -3,6 +3,7 @@ import pytest
 
 from compendium import render
 from compendium.render import Block
+from compendium.render.theme import PALETTE
 
 RENDER_SCALE = 2
 
@@ -26,6 +27,18 @@ BLOCK_LABELS = (
     "UNVERIFIED",
     "UNRESOLVED",
 )
+
+
+def test_palette_holds_exactly_the_eight_brief_tokens():
+    assert PALETTE.background == "#0B1020"
+    assert PALETTE.panels == "#192339"
+    assert PALETTE.text == "#F4F7FF"
+    assert PALETTE.supporting == "#B9C5D9"
+    assert PALETTE.lime == "#C7FF38"
+    assert PALETTE.cyan == "#38DBFF"
+    assert PALETTE.coral == "#FF668A"
+    assert PALETTE.violet == "#B99AFF"
+    assert len(PALETTE) == 8
 
 
 def fixture_blocks():
