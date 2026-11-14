@@ -124,6 +124,16 @@ def test_secret_in_intermediate_commit_is_blocked(repo):
     assert main(["check", "--base", base, "--head", "HEAD"]) == 1
 
 
+def test_hook_new_branch_without_origin_head_falls_back(repo, monkeypatch):
+    import sys
+    from io import StringIO
+
+    head = commit_file(repo, "docs/notes.md", "plain notes\n")
+    payload = f"{'0' * 40} {head} refs/heads/feature {'0' * 40}\n"
+    monkeypatch.setattr(sys, "stdin", StringIO(payload))
+    assert main(["hook", "--repo", str(repo)]) == 0
+
+
 def test_install_writes_executable_pre_push_hook(repo):
     assert main(["install", "--repo", str(repo)]) == 0
     hook = repo / ".git" / "hooks" / "pre-push"

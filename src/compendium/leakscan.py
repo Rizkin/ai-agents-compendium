@@ -161,11 +161,18 @@ def _scan_path(
 def _resolve_base(repo: Path, remote_sha: str, local_sha: str) -> str:
     if set(remote_sha) != {"0"}:
         return remote_sha
-    default = _git(repo, "symbolic-ref", "refs/remotes/origin/HEAD").replace(
-        "refs/remotes/", ""
+    out = subprocess.run(
+        ["git", "symbolic-ref", "-q", "refs/remotes/origin/HEAD"],
+        cwd=repo,
+        capture_output=True,
+        text=True,
+        check=False,
     )
+    default = out.stdout.strip().replace("refs/remotes/", "") if out.returncode == 0 else ""
     candidates = [default, "main"]
     for ref in candidates:
+        if not ref:
+            continue
         out = subprocess.run(
             ["git", "merge-base", local_sha, ref],
             cwd=repo,
