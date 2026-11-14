@@ -490,6 +490,11 @@ def main(argv: list[str] | None = None) -> int:
         clock=RealClock(),
         nvm_bin=args.nvm_bin or discover_nvm_bin(),
     )
+    if args.command == "start":
+        stale_flag = vault / "lanes" / STOP_FLAG
+        if stale_flag.exists():
+            stale_flag.unlink()
+
     if args.command == "check-gates":
         for task_id in driver.check_gates():
             print(f"reopened: {task_id}")

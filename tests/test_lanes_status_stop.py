@@ -75,6 +75,23 @@ def test_cli_stop_writes_flag(tmp_path):
     assert (tmp_path / "lanes" / "_stop").exists()
 
 
+class _OneTickDriver:
+    def __init__(self, **_kwargs):
+        self.stopped = False
+        self.lanes = {}
+
+    def tick(self):
+        self.stopped = True
+
+
+def test_cli_start_clears_stale_stop_flag(tmp_path, monkeypatch):
+    (tmp_path / "lanes").mkdir()
+    (tmp_path / "lanes" / "_stop").write_text("")
+    monkeypatch.setattr("compendium.lanes.LaneDriver", _OneTickDriver)
+    assert main(["start", "--vault", str(tmp_path)]) == 0
+    assert not (tmp_path / "lanes" / "_stop").exists()
+
+
 def test_cli_status_prints_status_file(tmp_path, capsys):
     (tmp_path / "lanes").mkdir()
     (tmp_path / "lanes" / "_status.md").write_text("lanes busy: 1/5\n")
