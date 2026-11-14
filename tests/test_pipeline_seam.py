@@ -510,6 +510,33 @@ def test_paused_route_stays_silent_until_reset_time(tmp_path, monkeypatch):
     assert all(store.attempts(job_key("synth", "v1", {"n": n})) == 0 for n in range(2))
 
 
+def test_crash_in_retry_state_is_resumed(tmp_path, monkeypatch):
+    monkeypatch.setenv("COMPENDIUM_DATA", str(tmp_path / "data"))
+    store = make_store(tmp_path)
+    key = store.enqueue(stage="s1", job_type="synth", prompt_version="v1",
+                        prompt="@INVALID@ synthetic job", inputs={"n": 1})
+    store.record_failure(key, "haiku", ("no JSON object in route reply",))
+    assert store.state(key) == "retry"
+    runner = FakeRouteRunner(FakeClock(), bad_routes=())
+    assert run_pipeline(store, tmp_path, ("haiku", "glm"), runner) == 0
+    assert store.counts("s1")["done"] == 1
+    assert store.state(key) == "done"
+
+
+def test_crash_in_escalated_state_is_resumed(tmp_path, monkeypatch):
+    monkeypatch.setenv("COMPENDIUM_DATA", str(tmp_path / "data"))
+    store = make_store(tmp_path)
+    key = store.enqueue(stage="s1", job_type="synth", prompt_version="v1",
+                        prompt="@INVALID@ @OPUS_ACCEPT@ synthetic job",
+                        inputs={"n": 1})
+    store.mark_escalated(key)
+    assert store.state(key) == "escalated"
+    runner = FakeRouteRunner(FakeClock(), bad_routes=("haiku", "glm"))
+    assert run_pipeline(store, tmp_path, ("haiku", "glm"), runner) == 0
+    assert store.counts("s1")["done"] == 1
+    assert store.state(key) == "done"
+
+
 def test_killed_run_resumes_without_loss_or_double_run(tmp_path, monkeypatch):
     monkeypatch.setenv("COMPENDIUM_DATA", str(tmp_path / "data"))
     monkeypatch.setenv("FAKE_ROUTE_RECORD", str(tmp_path / "argv.jsonl"))
