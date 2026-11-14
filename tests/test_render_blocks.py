@@ -89,7 +89,14 @@ def test_single_block_renders_its_type_label_and_body(tmp_path):
 def test_original_block_renders_book_and_page(tmp_path):
     out = tmp_path / "original.pdf"
     render.blocks(
-        [Block("ORIGINAL", body="Synthetic claim quoted for testing.", book="Example Source Alpha", page=42)],
+        [
+            Block(
+                "ORIGINAL",
+                body="Synthetic claim quoted for testing.",
+                book="Example Source Alpha",
+                page=42,
+            )
+        ],
         out,
     )
     pdf = pdfium.PdfDocument(out)
@@ -153,7 +160,12 @@ def test_label_only_block_page_carries_label_and_body_and_nothing_else(tmp_path)
 
 def fixture_blocks():
     return [
-        Block("ORIGINAL", body="Synthetic claim quoted for testing.", book="Example Source Alpha", page=42),
+        Block(
+            "ORIGINAL",
+            body="Synthetic claim quoted for testing.",
+            book="Example Source Alpha",
+            page=42,
+        ),
         Block("ADDED", body="Synthetic added note for testing."),
         Block("DELTA", body="Synthetic mechanism change for testing."),
         Block(
