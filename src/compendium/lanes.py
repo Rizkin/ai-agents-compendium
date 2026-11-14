@@ -300,6 +300,7 @@ STOP_FLAG = "_stop"
 STATUS_FILE = "_status.md"
 OPPOSITE_TIER = {2: 3, 3: 2}
 USAGE_LIMIT_RE = re.compile(r"usage limit", re.IGNORECASE)
+TASK_ID_RE = re.compile(r"^[A-Za-z]+-\d+")
 RESET_TIME_RE = re.compile(r"resets?\s+(?:at\s+)?(\d{1,2}):(\d{2})", re.IGNORECASE)
 ENV_ALLOWLIST = ("PATH", "HOME", "TERM", "LANG", "USER", "COMPENDIUM_DATA")
 GIT_IDENTITY_VARS = (
@@ -423,18 +424,34 @@ def _frontmatter_fields(text: str) -> dict[str, str]:
 
 
 def _parse_ids(raw: str) -> list[str]:
+    raw = raw.strip().removeprefix("[").removesuffix("]")
     return [part.strip() for part in raw.split(",") if part.strip()]
+
+
+def _unquote(value: str) -> str:
+    value = value.strip()
+    if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+        return value[1:-1]
+    return value
+
+
+def _task_id(path: Path, fields: dict[str, str]) -> str:
+    explicit = fields.get("id", "").strip()
+    if explicit:
+        return explicit
+    match = TASK_ID_RE.match(path.stem)
+    return match.group(0) if match else path.stem
 
 
 def parse_task_note(path: Path) -> Task:
     fields = _frontmatter_fields(path.read_text())
     tier_raw = fields.get("tier", "")
     return Task(
-        id=fields.get("id") or path.stem,
+        id=_task_id(path, fields),
         status=fields.get("status", ""),
         blocked_by=_parse_ids(fields.get("blocked_by", "")),
         tier=int(tier_raw) if tier_raw.isdigit() else None,
-        data_gate=fields.get("data_gate") or None,
+        data_gate=_unquote(fields.get("data_gate", "")) or None,
         path=path,
     )
 
