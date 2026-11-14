@@ -48,7 +48,7 @@ class Runner:
         self.stopped = False
 
     def run(self) -> dict:
-        self.store.recover_running()
+        self.store.recover_unfinished()
         executor = ThreadPoolExecutor(max_workers=self.pool.config.workers)
         futures = []
         try:

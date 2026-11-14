@@ -105,10 +105,11 @@ class JobStore:
             self._conn.commit()
         return key
 
-    def recover_running(self) -> int:
+    def recover_unfinished(self) -> int:
         with self._lock:
             changed = self._conn.execute(
-                "UPDATE jobs SET state = 'queued' WHERE state = 'running'"
+                "UPDATE jobs SET state = 'queued' "
+                "WHERE state IN ('running', 'retry', 'escalated')"
             ).rowcount
             self._conn.commit()
             return changed
