@@ -48,7 +48,7 @@ def test_tick_reopens_failed_gate_before_dependent_launches(vault, data_root):
 def test_gate_pass_and_missing_gate_leave_done_tasks_alone(vault, data_root):
     tmp_path, tasks, lanes_root = vault
     write_task(tasks, "C-04", status="done", tier=2, data_gate="C-04")
-    write_task(tasks, "C-05", status="done", tier=2)
+    write_task(tasks, "C-05", status="done", tier=2, data_gate="C-05")
     write_gate(data_root, "C-04", {"status": "PASS", "counts": {}})
     make_lanes(tmp_path, 5)
     runner = FakeRunner()
@@ -56,6 +56,33 @@ def test_gate_pass_and_missing_gate_leave_done_tasks_alone(vault, data_root):
     driver.check_gates()
     assert runner.calls == []
     assert "status: done" in (tasks / "C-04.md").read_text()
+    assert "status: done" in (tasks / "C-05.md").read_text()
+
+
+def test_missing_gate_file_does_not_reopen_done_gated_task(vault, data_root):
+    tmp_path, tasks, lanes_root = vault
+    write_task(tasks, "C-04", status="done", tier=2, data_gate="C-04")
+    write_task(tasks, "C-05", status="todo", blocked_by=("C-04",), tier=2)
+    make_lanes(tmp_path, 5)
+    runner = FakeRunner()
+    driver = make_driver(tmp_path, tasks, lanes_root, runner, FakeClock())
+    driver.check_gates()
+    assert runner.calls == []
+    assert "status: done" in (tasks / "C-04.md").read_text()
+    assert not (tmp_path / "escalations").exists()
+
+
+def test_malformed_gate_file_does_not_reopen_done_gated_task(vault, data_root):
+    tmp_path, tasks, lanes_root = vault
+    write_task(tasks, "C-04", status="done", tier=2, data_gate="C-04")
+    (data_root / "gates" / "C-04.json").write_text("{not json")
+    make_lanes(tmp_path, 5)
+    runner = FakeRunner()
+    driver = make_driver(tmp_path, tasks, lanes_root, runner, FakeClock())
+    driver.check_gates()
+    assert runner.calls == []
+    assert "status: done" in (tasks / "C-04.md").read_text()
+    assert not (tmp_path / "escalations").exists()
 
 
 def test_gate_value_is_never_parsed_as_path(vault, data_root):

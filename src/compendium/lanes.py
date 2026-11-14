@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from compendium.config import read_gate
+from compendium.config import gate_file_status, read_gate
 
 
 @dataclass(frozen=True)
@@ -254,15 +254,14 @@ class LaneDriver:
         self._escalate(task, issue, f"Session log (tail):\n{session_log}", lane_rc=result.returncode)
 
     def check_gates(self) -> list[str]:
-        """Reopen done Tasks whose gate file now reports FAIL."""
+        """Reopen done Tasks whose gate file exists and reports FAIL."""
         reopened = []
         for task in load_tasks(self.tasks_dir):
             if task.needs_user or task.status != "done" or not task.data_gate:
                 continue
-            gate = read_gate(task.id)
-            if gate.status != "FAIL":
+            if gate_file_status(task.id) != "FAIL":
                 continue
-            self._reopen_with_gate(task, gate)
+            self._reopen_with_gate(task, read_gate(task.id))
             reopened.append(task.id)
         return reopened
 
