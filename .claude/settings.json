@@ -21,8 +21,13 @@
       "Edit(**/.env)",
       "Edit(**/.env.*)",
       "Read(~/.config/forge/**)",
-      "Bash(git push --force:*)",
+      "Bash(git push --force)",
+      "Bash(git push --force *)",
+      "Bash(git push * --force)",
+      "Bash(git push * --force *)",
       "Bash(git push -f:*)",
+      "Bash(git push * -f)",
+      "Bash(git push * -f *)",
       "Bash(rm -rf:*)"
     ]
   }
