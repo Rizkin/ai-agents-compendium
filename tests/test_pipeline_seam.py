@@ -699,6 +699,68 @@ def test_a_31s_slot_wait_ends_escalated_not_unresolved(tmp_path, monkeypatch):
     assert "capacity" not in (store.errors(key) or "")
 
 
+def test_escalation_during_a_quota_pause_is_decided_after_the_reset(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setenv("COMPENDIUM_DATA", str(tmp_path / "data"))
+    clock = FakeClock()
+    store = make_store(tmp_path)
+    key = store.enqueue(stage="s1", job_type="synth", prompt_version="v1",
+                        prompt="@INVALID@ @OPUS_ACCEPT@ synthetic job",
+                        inputs={"n": 1})
+    from compendium.pipeline.pool import Pool, load_pool_config
+    from compendium.pipeline.runner import Runner
+    from compendium.routes import load_routes
+
+    routes_path = make_routes(tmp_path, worker_names=("haiku", "glm"))
+    pool_cfg = load_pool_config(make_pool_config(tmp_path, worker_routes=("haiku", "glm")))
+    route_runner = FakeRouteRunner(clock, bad_routes=("haiku", "glm"))
+    pool = Pool(load_routes(routes_path), pool_cfg, route_runner, clock, store=store)
+    reset = clock.now() + 1000.0
+    pool.note_quota("opus", reset)
+    Runner(store, pool, clock, "s1", status_path=None).run()
+    assert store.state(key) != "unresolved", store.errors(key)
+    assert store.state(key) == "done"
+    opus_calls = [c for c in route_runner.calls if c["route"] == "opus"]
+    assert len(opus_calls) == 1
+    assert opus_calls[0]["t"] >= reset, (
+        "the escalation call must not run during the route's pause"
+    )
+
+
+def test_escalation_waits_out_the_pause_and_respects_the_cap(tmp_path, monkeypatch):
+    monkeypatch.setenv("COMPENDIUM_DATA", str(tmp_path / "data"))
+    clock = FakeClock()
+    store = make_store(tmp_path)
+    for n in range(2):
+        store.enqueue(stage="s1", job_type="synth", prompt_version="v1",
+                      prompt=f"@INVALID@ @OPUS_ACCEPT@ synthetic job {n}",
+                      inputs={"n": n})
+    from compendium.pipeline.pool import Pool, load_pool_config
+    from compendium.pipeline.runner import Runner
+    from compendium.routes import load_routes
+
+    routes_path = make_routes(tmp_path, worker_names=("haiku", "glm"))
+    pool_cfg = load_pool_config(make_pool_config(
+        tmp_path, worker_routes=("haiku", "glm"), opus_max_concurrency=1
+    ))
+    route_runner = OpusConcurrencyProbe(clock, bad_routes=("haiku", "glm"))
+    pool = Pool(load_routes(routes_path), pool_cfg, route_runner, clock, store=store)
+    reset = clock.now() + 1000.0
+    pool.note_quota("opus", reset)
+    Runner(store, pool, clock, "s1", status_path=None).run()
+    assert store.counts("s1")["unresolved"] == 0
+    assert store.counts("s1")["done"] == 2
+    opus_calls = [c for c in route_runner.calls if c["route"] == "opus"]
+    assert len(opus_calls) == 2
+    assert all(c["t"] >= reset for c in opus_calls), (
+        "an escalation call must not run during the route's pause"
+    )
+    assert route_runner.max_concurrent == 1, (
+        f"opus calls overlapped: max_concurrent={route_runner.max_concurrent}"
+    )
+
+
 class BlockingRouteRunner:
     """Route boundary that answers only when the test releases it."""
 

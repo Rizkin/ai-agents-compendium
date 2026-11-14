@@ -25,6 +25,7 @@ PAUSE_WAIT_SLICE_S = 30.0
 DEFAULT_STATUS_INTERVAL_S = 300.0
 STATUS_WAKE_S = 0.25
 ESCALATION_SLOT_WAIT_SLICE_S = 1.0
+ESCALATION_SLOT_REAL_POLL_S = 0.05
 
 
 class Runner:
@@ -203,12 +204,6 @@ class Runner:
             )
             return
         state = self.pool.states[route_name]
-        if state.paused():
-            self.store.mark_unresolved(
-                job.key,
-                f"escalation route paused until {state.paused_until:.0f}",
-            )
-            return
         if not self._reserve_escalation_slot(route_name, state):
             self.store.mark_unresolved(
                 job.key,
@@ -240,7 +235,11 @@ class Runner:
     def _reserve_escalation_slot(self, route_name, state) -> bool:
         deadline = self.clock.now() + state.limit.timeout_s
         while True:
-            if self.pool.reserve_slot(route_name):
+            if state.paused():
+                self.clock.sleep(max(0.0, state.paused_until - self.clock.now()))
+                deadline = self.clock.now() + state.limit.timeout_s
+                continue
+            if self.pool.reserve_slot(route_name, timeout=ESCALATION_SLOT_REAL_POLL_S):
                 return True
             now = self.clock.now()
             if now >= deadline:
