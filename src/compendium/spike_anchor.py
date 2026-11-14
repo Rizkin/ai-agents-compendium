@@ -14,6 +14,7 @@ Y_TOLERANCE = 15.0
 HEADER_BAND_PT = 60.0
 FOOTER_BAND_PT = 60.0
 CHROME_SHARE = 0.5
+PAGE_NUMBER_RE = re.compile(r"^(?:\d+|[ivxlcdm]+)$")
 
 
 @dataclass
@@ -160,6 +161,8 @@ def _detect_chrome(heights, pages):
         )
     header_counts: Counter[str] = Counter()
     footer_counts: Counter[str] = Counter()
+    number_counts: Counter[str] = Counter()
+    body_counts: Counter[str] = Counter()
     for lines, height in zip(pages, heights, strict=True):
         footer_top = height - FOOTER_BAND_PT
         for line in lines:
@@ -167,16 +170,25 @@ def _detect_chrome(heights, pages):
                 header_counts[line["norm"]] += 1
             elif line["top"] >= footer_top:
                 footer_counts[line["norm"]] += 1
+                if PAGE_NUMBER_RE.match(line["norm"]):
+                    number_counts[line["norm"]] += 1
+            else:
+                body_counts[line["norm"]] += 1
     threshold = CHROME_SHARE * page_count
     header_keys = frozenset(k for k, n in header_counts.items() if n >= threshold)
     footer_keys = frozenset(k for k, n in footer_counts.items() if n >= threshold)
+    number_pages = sum(number_counts.values())
+    page_number_lines = (
+        frozenset(number_counts) if number_pages >= threshold else frozenset()
+    )
+    watermark_keys = frozenset(k for k, n in body_counts.items() if n >= threshold)
     return PageChrome(
         (0.0, HEADER_BAND_PT),
         (heights[0] - FOOTER_BAND_PT, heights[0]),
         header_keys,
         footer_keys,
-        frozenset(),
-        frozenset(),
+        page_number_lines,
+        watermark_keys,
     )
 
 

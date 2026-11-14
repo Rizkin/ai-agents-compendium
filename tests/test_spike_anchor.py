@@ -1,6 +1,6 @@
 """Seam tests for the C-04 region-anchoring spike."""
 
-from compendium.spike_anchor import Y_TOLERANCE, anchor, read_outline
+from compendium.spike_anchor import Y_TOLERANCE, anchor, detect_chrome, read_outline
 from synthetic_pdf import make_book
 
 
@@ -49,3 +49,11 @@ def test_running_header_repeating_leaf_title_is_not_the_anchor(tmp_path):
     assert misses == []
     assert anchors[0].page == 0
     assert abs(anchors[0].y - 100) <= Y_TOLERANCE
+
+
+def test_detect_chrome_finds_page_numbers_and_watermark(tmp_path):
+    pdf = tmp_path / "book.pdf"
+    make_book(pdf, pages=4, watermark="Draft Copy", headings=[(0, "Heading A", 100)])
+    chrome = detect_chrome(pdf)
+    assert chrome.page_number_lines == frozenset({"1", "2", "3", "4"})
+    assert "draft copy" in chrome.watermark_keys
