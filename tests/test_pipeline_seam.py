@@ -732,6 +732,33 @@ def test_recovery_requeues_dead_run_rows_and_keeps_live_ones(tmp_path, monkeypat
     assert store.state(live_key) == "running"
 
 
+def test_restart_restores_a_persisted_quota_pause(tmp_path, monkeypatch):
+    monkeypatch.setenv("COMPENDIUM_DATA", str(tmp_path / "data"))
+    clock = FakeClock()
+    routes = make_routes(tmp_path, worker_names=("haiku",))
+    pool_cfg = make_pool_config(tmp_path, worker_routes=("haiku",))
+    store = make_store(tmp_path)
+    reset = clock.now() + 500.0
+    store.set_route_pause("haiku", reset)
+    store.enqueue(stage="s1", job_type="synth", prompt_version="v1",
+                  prompt="@OK@ synthetic job", inputs={"n": 1})
+    from compendium.pipeline.cli import main
+
+    runner = ScriptedRouteRunner(clock)
+    assert main(
+        ["run", "--stage", "s1", "--routes", str(routes),
+         "--pool-config", str(pool_cfg)],
+        clock=clock,
+        route_runner=runner,
+    ) == 0
+    assert store.counts("s1")["done"] == 1
+    haiku_calls = [c for c in runner.calls if c["route"] == "haiku"]
+    assert len(haiku_calls) == 1
+    assert haiku_calls[0]["t"] >= reset, (
+        "a fresh pool must honour the pause persisted by the previous run"
+    )
+
+
 def test_killed_run_resumes_without_loss_or_double_run(tmp_path, monkeypatch):
     monkeypatch.setenv("COMPENDIUM_DATA", str(tmp_path / "data"))
     monkeypatch.setenv("FAKE_ROUTE_RECORD", str(tmp_path / "argv.jsonl"))
