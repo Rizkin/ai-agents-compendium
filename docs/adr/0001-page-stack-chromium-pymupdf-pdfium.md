@@ -20,12 +20,16 @@ content is synthetic; the spike only needs to prove the stack mechanics.
   default. Every read-back that must show widget ink calls
   `PdfDocument.init_forms()` and renders with `may_draw_forms=True`.
   Without both, the field crop renders as bare page background.
-- **Widget fallback result**: a widget restyled dark-on-dark renders
-  invisible (crop extrema collapse to the page color). `ensure_field_visible`
-  detects this via rendered-crop extrema (dark < 80, light > 200 at scale 2)
-  and restyles the widget to a light fill with dark text/border; the same
-  read-back then shows contrast again. Verified by
-  `test_widget_fallback_restores_visibility`.
+- **Widget fallback result**: visibility is judged from the rendered typed
+  value, not widget attributes: after trimming past the border frame, the
+  field region must contain pixels whose luminance differs from the dominant
+  fill by at least 150 (0-255 scale), and `ensure_field_visible` uses the
+  same test. pymupdf 2.1 regenerates widget appearance from its own parsed
+  state, so `Widget.fill_color`/`text_color` assignments do not reach the
+  rendered ink; the fallback therefore writes `/MK`, `/DA` and drops `/AP` at
+  the xref level, which pdfium honours and rebuilds (light fill, dark value).
+  Verified by `test_widget_fallback_restores_visibility` and
+  `test_typed_text_needs_contrast_against_fill`.
 
 ## Consequences
 

@@ -10,8 +10,9 @@ import pymupdf
 FIELD_NAME = "sample_field"
 FIELD_RECT = pymupdf.Rect(72, 620, 404, 652)
 RENDER_SCALE = 2
-VISIBLE_LIGHT_MIN = 200
-VISIBLE_DARK_MAX = 80
+CONTRAST_MIN = 150
+MIN_TEXT_PIXELS = 24
+BORDER_INSET = 6
 FALLBACK_FILL = (0.93, 0.94, 0.95)
 FALLBACK_TEXT = (0.08, 0.10, 0.16)
 
@@ -136,7 +137,7 @@ def fill_field(pdf_path: Path, value: str) -> None:
     doc.close()
 
 
-def _field_extrema(pdf_path: Path) -> tuple[int, int]:
+def _field_histogram(pdf_path: Path) -> tuple[int, ...]:
     import pypdfium2 as pdfium
 
     pdf = pdfium.PdfDocument(pdf_path)
@@ -144,24 +145,47 @@ def _field_extrema(pdf_path: Path) -> tuple[int, int]:
     image = pdf[0].render(scale=RENDER_SCALE, may_draw_forms=True).to_pil().convert("L")
     pdf.close()
     left, top, right, bottom = (int(v * RENDER_SCALE) for v in FIELD_RECT)
-    return image.crop((left, top, right, bottom)).getextrema()
+    # Trim past the widget border frame so only the typed value counts.
+    field = image.crop((left, top, right, bottom))
+    width, height = field.size
+    crop = field.crop(
+        (BORDER_INSET, BORDER_INSET, width - BORDER_INSET, height - BORDER_INSET)
+    )
+    return crop.histogram()
+
+
+def text_contrast_pixels(pdf_path: Path) -> int:
+    histogram = _field_histogram(pdf_path)
+    fill = max(range(256), key=histogram.__getitem__)
+    return sum(histogram[v] for v in range(256) if abs(v - fill) >= CONTRAST_MIN)
 
 
 def field_is_visible(pdf_path: Path) -> bool:
-    dark, light = _field_extrema(pdf_path)
-    return dark < VISIBLE_DARK_MAX and light > VISIBLE_LIGHT_MIN
+    return text_contrast_pixels(pdf_path) >= MIN_TEXT_PIXELS
+
+
+def _pdf_color(color: tuple[float, float, float]) -> str:
+    return " ".join(f"{c:.3g}" for c in color)
+
+
+def _restyle_field_ink(doc: pymupdf.Document, xref: int, fill: str, text: str) -> None:
+    # pymupdf 2.1 regenerates widget appearance from its own parsed state, so
+    # Widget.text_color assignments do not reach the rendered ink. pdfium does
+    # honour /MK, /DA and rebuilds a deleted /AP, so write those directly.
+    doc.xref_set_key(xref, "MK", f"<</BC[{text}]/BG[{fill}]>>")
+    doc.xref_set_key(xref, "DA", pymupdf.get_pdf_str(f"{text} rg /Helv 10 Tf"))
+    doc.xref_set_key(xref, "AP", "null")
 
 
 def ensure_field_visible(pdf_path: Path) -> bool:
     if field_is_visible(pdf_path):
         return True
     doc = pymupdf.open(pdf_path)
+    fill = _pdf_color(FALLBACK_FILL)
+    text = _pdf_color(FALLBACK_TEXT)
     for widget in doc[0].widgets():
         if widget.field_name == FIELD_NAME:
-            widget.fill_color = FALLBACK_FILL
-            widget.text_color = FALLBACK_TEXT
-            widget.border_color = FALLBACK_TEXT
-            widget.update()
+            _restyle_field_ink(doc, widget.xref, fill, text)
     doc.save(pdf_path, incremental=True, encryption=pymupdf.PDF_ENCRYPT_KEEP)
     doc.close()
     return field_is_visible(pdf_path)
