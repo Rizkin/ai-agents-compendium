@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -448,6 +449,32 @@ def _default_vault() -> Path | None:
     return Path(raw).expanduser() if raw else None
 
 
+def start_lock_path(vault_dir: Path, lanes_root: Path) -> Path:
+    key = hashlib.sha256(str(Path(lanes_root).resolve()).encode()).hexdigest()[:16]
+    return Path(vault_dir) / "lanes" / f"start-{key}.pid"
+
+
+def _pid_alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def acquire_start_lock(vault_dir: Path, lanes_root: Path) -> Path | None:
+    path = start_lock_path(vault_dir, lanes_root)
+    if path.exists():
+        raw = path.read_text().strip()
+        if raw.isdigit() and _pid_alive(int(raw)):
+            return path
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(f"{os.getpid()}\n")
+    return None
+
+
 def main(argv: list[str] | None = None) -> int:
     import argparse
     import sys
@@ -489,6 +516,20 @@ def main(argv: list[str] | None = None) -> int:
         if args.lanes_root
         else Path.home() / "projects"
     )
+
+    if args.command == "start":
+        holder = acquire_start_lock(vault, lanes_root)
+        if holder is not None:
+            print(
+                f"refusing to start: another lanes driver (pid "
+                f"{holder.read_text().strip()}) holds {holder}",
+                file=sys.stderr,
+            )
+            return 1
+        stale_flag = vault / "lanes" / STOP_FLAG
+        if stale_flag.exists():
+            stale_flag.unlink()
+
     driver = LaneDriver(
         tasks_dir=tasks_dir,
         vault_dir=vault,
@@ -497,10 +538,6 @@ def main(argv: list[str] | None = None) -> int:
         clock=RealClock(),
         nvm_bin=args.nvm_bin or discover_nvm_bin(),
     )
-    if args.command == "start":
-        stale_flag = vault / "lanes" / STOP_FLAG
-        if stale_flag.exists():
-            stale_flag.unlink()
 
     if args.command == "check-gates":
         for task_id in driver.check_gates():
