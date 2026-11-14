@@ -32,6 +32,11 @@
 
 **Consequences.** No base resolution to get wrong; already-pushed objects are never rescanned. `check --base main --head HEAD` on this repo flags the historical synthetic-fixture blob (an old committed test fixture matching the secret patterns) until its hash is copied into the data-root allowlist; that copy happens outside git.
 
+## Known limitations (follow-up)
+
+- **Leakscan trusts local remote-tracking refs.** The object enumeration excludes everything reachable from `--remotes=<remote>`. If local remote-tracking refs are stale (a push from another machine or checkout updated the remote without a later `git fetch` here, or refs were pruned), a commit that already reached the remote can be missing from the exclusion set — or, worse, a previously pushed secret-bearing commit can be excluded from the scan by a ref that no longer reflects what the remote actually holds. Mitigation: run `git fetch <remote> --prune` before pushing so the exclusion set matches the remote's true state.
+- **Renamed already-pushed blobs skip path rules.** The scan applies path rules per current pushed blob path; a blob that was already pushed and later renamed (or moved) inside a new commit is not re-checked against path rules, because the blob itself is already on the remote and therefore excluded from enumeration. Mitigation: for content that must never leave the data root, rely on the hash/shingle/secret rules (which fire on blob content regardless of path) and keep the blob hash out of the allowlist; treat renames of data-root material as requiring a manual `leakscan check` before push.
+
 ## Rules reminder
 
 See the project CLAUDE.md: builders at tier 2/3 only, single openai reviewer, no book/web/generated text in git, vault writes only under `Forge/ai-agents-compendium/`, never invent content or verification results (mark UNRESOLVED/UNVERIFIED).
