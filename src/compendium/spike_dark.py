@@ -186,28 +186,24 @@ def _text_contrast(pixels, width, height):
     return _contrast_ratio(max(candidates, key=lambda c: _contrast_ratio(c, background)), background)
 
 
-def _fidelity(base, stacked, width, height, box, clip_origin, scale):
+def _fidelity(base, stacked, width, height, boxes, clip_origin, scale):
     ox, oy = clip_origin
-    col0 = max(0, round((box[0] - ox) * scale))
-    col1 = min(width, round((box[2] - ox) * scale))
-    row0 = max(0, height - round((box[3] - oy) * scale))
-    row1 = min(height, height - round((box[1] - oy) * scale))
+    seen = set()
     total = 0
-    for row in range(row0, row1):
-        for col in range(col0, col1):
-            i = row * width + col
-            total += sum(abs(a - b) for a, b in zip(base[i], stacked[i]))
-    n = max(1, (col1 - col0) * (row1 - row0) * 3)
+    for box in boxes:
+        col0 = max(0, round((box[0] - ox) * scale))
+        col1 = min(width, round((box[2] - ox) * scale))
+        row0 = max(0, height - round((box[3] - oy) * scale))
+        row1 = min(height, height - round((box[1] - oy) * scale))
+        for row in range(row0, row1):
+            for col in range(col0, col1):
+                i = row * width + col
+                if i in seen:
+                    continue
+                seen.add(i)
+                total += sum(abs(a - b) for a, b in zip(base[i], stacked[i]))
+    n = max(1, len(seen) * 3)
     return round(1 - total / n / 255, 4)
-
-
-def _union(boxes):
-    return [
-        min(b[0] for b in boxes),
-        min(b[1] for b in boxes),
-        max(b[2] for b in boxes),
-        max(b[3] for b in boxes),
-    ]
 
 
 def _bounded_chars(path, page_index, bbox):
@@ -267,11 +263,11 @@ def _region_metrics(path, region, scale, requested, probes):
     baseline = {"text_contrast_ratio": None}
     if region["kind"] in TEXT_KINDS:
         baseline["text_contrast_ratio"] = _text_contrast(base, width, height)
-    fid_box = None
+    fid_boxes = None
     if region["kind"] == "raster_figure" and boxes:
-        fid_box = _union(boxes)
+        fid_boxes = boxes
     elif region["kind"] == "vector_diagram":
-        fid_box = list(bbox)
+        fid_boxes = [list(bbox)]
     variants = {}
     for name, steps in requested:
         layers = []
@@ -300,9 +296,9 @@ def _region_metrics(path, region, scale, requested, probes):
             "figure_fidelity": None,
             "probes": sampled,
         }
-        if fid_box is not None and name in VARIANT_STEPS:
+        if fid_boxes is not None and name in VARIANT_STEPS:
             entry["figure_fidelity"] = _fidelity(
-                base, pixels, width, height, fid_box, (x0, y0), scale
+                base, pixels, width, height, fid_boxes, (x0, y0), scale
             )
         if name in VARIANT_STEPS:
             with tempfile.TemporaryDirectory() as td:
