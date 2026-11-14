@@ -124,6 +124,15 @@ def test_secret_in_intermediate_commit_is_blocked(repo):
     assert main(["check", "--base", base, "--head", "HEAD"]) == 1
 
 
+def test_allowlisted_synthetic_blob_passes_secret_scan(repo):
+    key = "sk-" + "ant-probably-real-key-" + "0123456789abcdef"
+    content = "ANTHROPIC_" + "API_KEY=" + key + "\n"
+    digest = hashlib.sha256(content.encode()).hexdigest()
+    (repo / "leakscan-allow.json").write_text(json.dumps({"allow_hashes": [digest]}))
+    head = commit_file(repo, "ci.env", content)
+    assert main(["check", "--base", git(repo, "rev-parse", "HEAD~1"), "--head", head]) == 0
+
+
 def test_hook_new_branch_without_origin_head_falls_back(repo, monkeypatch):
     import sys
     from io import StringIO

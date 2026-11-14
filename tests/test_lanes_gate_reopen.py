@@ -13,7 +13,7 @@ def test_gate_fail_reopens_done_task_and_escalates(vault, data_root):
     driver = make_driver(tmp_path, tasks, lanes_root, runner, FakeClock())
     driver.check_gates()
     note = (tasks / "C-04.md").read_text()
-    assert "status: todo" in note  # retry decision; FAIL gate keeps it unready
+    assert "status: todo" in note
     assert "gate FAIL counts" in note
     assert '"failed": 2' in note
     gate_cmd, gate_cwd, _env, _timeout = runner.calls[0]

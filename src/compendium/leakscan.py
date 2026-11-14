@@ -8,7 +8,9 @@ Checks, in order, for every added/modified file in the diff:
 
 The denylist lives at <COMPENDIUM_DATA>/leakscan/denylist.json and is never
 stored in git. A missing denylist disables checks 2-3; the path and secret
-rules always apply.
+rules always apply. Synthetic-fixture blobs that predate this rule and cannot
+be rewritten out of history are allowlisted by blob sha256 in
+<repo>/leakscan-allow.json (hashes only, never content).
 """
 
 from __future__ import annotations
@@ -46,6 +48,7 @@ SECRET_PATTERNS = [
 ]
 
 HOOK_MARKER = "compendium-leakscan"
+ALLOWLIST_FILE = "leakscan-allow.json"
 HOOK_TEMPLATE = f"""#!/bin/sh
 # {HOOK_MARKER}: V0 leak scan at push time (installed by `leakscan install`).
 exec uv run leakscan hook --repo "$PWD"
@@ -76,6 +79,14 @@ def _load_denylist() -> dict:
         "hashes": set(payload.get("hashes", [])),
         "shingles": set(payload.get("shingles", [])),
     }
+
+
+def _load_allowlist(repo: Path) -> set[str]:
+    try:
+        payload = json.loads((repo / ALLOWLIST_FILE).read_text())
+    except (OSError, ValueError):
+        return set()
+    return set(payload.get("allow_hashes", []))
 
 
 def _commits(repo: Path, base: str, head: str) -> list[str]:
@@ -130,21 +141,32 @@ def _shingles(words: list[str]) -> set[str]:
 
 def scan_diff(repo: Path, base: str, head: str) -> list[str]:
     denylist = _load_denylist()
+    allow_hashes = _load_allowlist(repo)
     patterns = DEFAULT_PATH_PATTERNS + denylist["path_patterns"]
     violations = []
     for commit in _commits(repo, base, head):
         for path in _changed_files(repo, commit):
-            violations.extend(_scan_path(repo, commit, path, patterns, denylist))
+            violations.extend(
+                _scan_path(repo, commit, path, patterns, denylist, allow_hashes)
+            )
     return list(dict.fromkeys(violations))
 
 
 def _scan_path(
-    repo: Path, ref: str, path: str, patterns: list[str], denylist: dict
+    repo: Path,
+    ref: str,
+    path: str,
+    patterns: list[str],
+    denylist: dict,
+    allow_hashes: set[str],
 ) -> list[str]:
     if _path_violation(path, patterns):
         return [f"path rule: {path}"]
     blob = _blob(repo, ref, path)
-    if blob and hashlib.sha256(blob).hexdigest() in denylist["hashes"]:
+    digest = hashlib.sha256(blob).hexdigest()
+    if digest in allow_hashes:
+        return []
+    if blob and digest in denylist["hashes"]:
         return [f"denylisted hash: {path}"]
     try:
         text = blob.decode()

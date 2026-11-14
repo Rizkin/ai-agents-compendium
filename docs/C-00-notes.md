@@ -22,6 +22,16 @@
 
 **Consequences.** Child processes see only the variables needed to run git/python; a planted secret in the parent env cannot reach a lane. Tests assert absence by key name and a fake sentinel value, never by printing environment content.
 
+## ADR: per-commit push scan with a synthetic-fixture blob allowlist
+
+**Status:** accepted (2026-11-14)
+
+**Context.** Round-3 review requires the leakscan to scan every commit in the pushed range, not just the net diff, so add-then-remove leaks are caught. The branch's own history (immutable by project rule) contains an older version of `tests/test_leakscan.py` whose synthetic fixture (an Anthropic API-key-shaped string, runtime-built since commit a4b9b5e) matches the secret patterns, so a per-commit scan of `main..HEAD` blocks the branch itself.
+
+**Decision.** `scan_diff` walks `git rev-list base..head` and scans each commit's changed files pairwise, so a secret added and later removed is still flagged. Blobs whose sha256 is listed in `<repo>/leakscan-allow.json` skip the content checks (path rule still applies). The allowlist stores hashes only, never content, and currently holds exactly one hash: the historical synthetic-fixture blob. New fixtures must keep being built at runtime; the allowlist never grows for new content.
+
+**Consequences.** Add-then-remove leaks anywhere in a pushed range are blocked, while the branch's own immutable history passes the scan. A reverted-to-allowlisted blob would silently skip content checks, which is acceptable because the allowlisted content is a known synthetic fixture.
+
 ## Rules reminder
 
 See the project CLAUDE.md: builders at tier 2/3 only, single openai reviewer, no book/web/generated text in git, vault writes only under `Forge/ai-agents-compendium/`, never invent content or verification results (mark UNRESOLVED/UNVERIFIED).
