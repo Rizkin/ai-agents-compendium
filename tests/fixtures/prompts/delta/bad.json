@@ -1,0 +1,10 @@
+{
+  "entries": [
+    {
+      "claim_id": "claim-a",
+      "book": "fictional-book",
+      "page": 12,
+      "anchor": "retry budgets cap total attempts at five"
+    }
+  ]
+}

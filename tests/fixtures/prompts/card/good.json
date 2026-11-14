@@ -1,0 +1,52 @@
+{
+  "regions": [
+    {
+      "region_id": "retry-core",
+      "topic_tags": [
+        "retries",
+        "backoff"
+      ],
+      "key_claims": [
+        {
+          "claim_id": "claim-a",
+          "text": "Synthetic claim 1 about the Lumen Queue retry model.",
+          "anchor": "retry budgets cap total attempts at five"
+        },
+        {
+          "claim_id": "claim-b",
+          "text": "Synthetic claim 2 about the Lumen Queue retry model.",
+          "anchor": "backoff starts at two hundred milliseconds"
+        },
+        {
+          "claim_id": "claim-c",
+          "text": "Synthetic claim 3 about the Lumen Queue retry model.",
+          "anchor": "jitter spreads retries across worker shards"
+        },
+        {
+          "claim_id": "claim-d",
+          "text": "Synthetic claim 4 about the Lumen Queue retry model.",
+          "anchor": "idempotency keys prevent duplicate writes during a replay"
+        },
+        {
+          "claim_id": "claim-e",
+          "text": "Synthetic claim 5 about the Lumen Queue retry model.",
+          "anchor": "exhausted budgets surface a terminal error to the caller"
+        }
+      ],
+      "concepts": [
+        "attempt budget",
+        "worker shard"
+      ],
+      "techniques": [
+        "exponential backoff",
+        "jittered scheduling"
+      ],
+      "prerequisites": [
+        "queue fundamentals"
+      ],
+      "has_code": false,
+      "has_figures": false,
+      "dated_risk": false
+    }
+  ]
+}

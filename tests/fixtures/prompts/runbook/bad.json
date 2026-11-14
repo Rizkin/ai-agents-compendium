@@ -1,0 +1,15 @@
+{
+  "title": 123,
+  "trigger": "A synthetic queue reports an exhausted attempt budget.",
+  "steps": [
+    {
+      "action": "Read the synthetic budget counter.",
+      "expected_result": "The counter reports five failed attempts."
+    }
+  ],
+  "source_refs": [
+    "https://example.com/runbook"
+  ],
+  "troubleshooting": "If the counter is absent, verify the configuration block.",
+  "resume_point": "Restart the fictional queue after restoring the budget."
+}

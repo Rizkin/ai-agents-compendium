@@ -25,3 +25,18 @@ Theme and block terms used by the C-40 renderer (`compendium.render`).
 - **block template**: the per-type label, border shape and accent token in `compendium.render.templates`. The shape differs per type so blocks stay distinguishable when the page is printed in grayscale; the label is the type name itself.
 - **accent**: the palette token a template draws its border and label with: supporting for `ORIGINAL` and `DATED`, violet for `ADDED` and `DELTA` (mechanisms), cyan for `CURRENT STATE` and `WEB SUPPLEMENT` (navigation), coral for `PARTIAL`, `UNVERIFIED` and `UNRESOLVED` (errors and blockers).
 - **meta line**: the supporting-coloured line under a block body that carries its required fields: `book, page` for `ORIGINAL`, URL and date for `CURRENT STATE`, each URL for `WEB SUPPLEMENT`.
+
+Prompt and validation terms used by C-14 (compendium.prompts, compendium.validators).
+
+- **job**: one unit of prompt work, such as building a card, triaging URLs or writing a quiz; each job has its own output schema, semantic validator and prompt template.
+- **job type**: the stable snake_case identifier from `compendium.job_types.JobType` that selects a job's schema, validator and prompt.
+- **prompt template**: a versioned Markdown file under `prompts/` with the role, task, input placeholders, output schema and rules for one job type.
+- **render**: fill a prompt template's `{{placeholder}}` fields with supplied values while leaving unknown placeholders untouched.
+- **schema**: the pydantic model in `compendium.schemas` that checks a job output's shape, field types, enums and counts before semantic checks run.
+- **semantic validator**: the per-job function in `compendium.validators` that checks meaning the schema cannot express, such as whether an anchor occurs in its source text.
+- **anchor**: a short exact quote from source text used to tie a claim back to where it came from; matching is casefolded, whitespace-collapsed and quote-normalized.
+- **golden fixture**: a synthetic good, bad and context JSON set under `tests/fixtures/prompts/<job>/` used to prove a validator accepts valid output and reports the intended failure.
+- **ValidationContext**: a frozen dataclass holding the source texts, vocabularies, ids, snapshots and URLs a semantic validator needs, with every field empty by default.
+- **ValidationResult**: the value returned by `validate`, carrying the job type, an `ok` flag, the collected failures and any deferred notes; it never raises on bad model output.
+- **deferred note**: a note beginning `deferred:` that records an execution check left to a later gate, such as a sandbox run, lint or a dot-compile.
+- **capstone template fields**: the fixed fields `title`, `objective`, `scenario`, `tasks`, `deliverable`, `rubric` and `timebox` that every mini and final assessment capstone must fill.

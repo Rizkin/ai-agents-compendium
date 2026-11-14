@@ -1,0 +1,20 @@
+{
+  "url": "https://example.com/page",
+  "topics": [
+    "retries"
+  ],
+  "key_facts": [
+    {
+      "fact": "Attempts are capped by a budget.",
+      "quote": "retry budgets cap total attempts at five"
+    },
+    {
+      "fact": "Jitter reduces worker collisions.",
+      "quote": "jitter spreads retries across worker shards"
+    }
+  ],
+  "has_code": false,
+  "version_signals": [
+    "v2 naming"
+  ]
+}

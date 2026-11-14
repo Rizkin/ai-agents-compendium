@@ -1,0 +1,40 @@
+{
+  "nodes": [
+    {
+      "id": "n1",
+      "question": "Do retries exceed the attempt budget?",
+      "yes": "n2",
+      "no": "n3",
+      "runbook_id": null,
+      "symptom": null
+    },
+    {
+      "id": "n2",
+      "question": "Is the terminal error present?",
+      "yes": null,
+      "no": null,
+      "runbook_id": "rb-retry",
+      "symptom": "terminal retry error"
+    },
+    {
+      "id": "n3",
+      "question": "Do collisions rise after retry?",
+      "yes": null,
+      "no": null,
+      "runbook_id": "rb-jitter",
+      "symptom": "worker collision spike"
+    }
+  ],
+  "symptom_cause_table": [
+    {
+      "symptom": "terminal retry error",
+      "cause": "attempt budget exhausted",
+      "runbook_id": "rb-retry"
+    },
+    {
+      "symptom": "worker collision spike",
+      "cause": "missing jitter",
+      "runbook_id": "rb-jitter"
+    }
+  ]
+}

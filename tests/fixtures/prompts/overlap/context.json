@@ -1,0 +1,10 @@
+{
+  "region_texts": {
+    "retry-core": "In the fictional Lumen Queue, retry budgets cap total attempts at five. Backoff starts at two hundred milliseconds and doubles on each round. Jitter spreads retries across worker shards. Idempotency keys prevent duplicate writes during a replay. Exhausted budgets surface a terminal error to the caller."
+  },
+  "claim_ids": [
+    "claim-a",
+    "claim-b",
+    "claim-c"
+  ]
+}

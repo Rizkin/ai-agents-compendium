@@ -1,0 +1,1042 @@
+{
+  "topics": [
+    {
+      "id": "t01",
+      "title": "Fictional queue topic 01",
+      "jd_tags": [
+        "sec-01",
+        "retries"
+      ],
+      "prerequisites": [],
+      "phase": "foundation",
+      "track": "core"
+    },
+    {
+      "id": "t02",
+      "title": "Fictional queue topic 02",
+      "jd_tags": [
+        "sec-02",
+        "backoff"
+      ],
+      "prerequisites": [
+        "t01"
+      ],
+      "phase": "intermediate",
+      "track": "deep_dive"
+    },
+    {
+      "id": "t03",
+      "title": "Fictional queue topic 03",
+      "jd_tags": [
+        "sec-03",
+        "retries"
+      ],
+      "prerequisites": [
+        "t02"
+      ],
+      "phase": "advanced",
+      "track": "core"
+    },
+    {
+      "id": "t04",
+      "title": "Fictional queue topic 04",
+      "jd_tags": [
+        "sec-04",
+        "backoff"
+      ],
+      "prerequisites": [
+        "t03"
+      ],
+      "phase": "foundation",
+      "track": "deep_dive"
+    },
+    {
+      "id": "t05",
+      "title": "Fictional queue topic 05",
+      "jd_tags": [
+        "sec-05",
+        "retries"
+      ],
+      "prerequisites": [
+        "t04"
+      ],
+      "phase": "intermediate",
+      "track": "core"
+    },
+    {
+      "id": "t06",
+      "title": "Fictional queue topic 06",
+      "jd_tags": [
+        "sec-06",
+        "backoff"
+      ],
+      "prerequisites": [
+        "t05"
+      ],
+      "phase": "advanced",
+      "track": "deep_dive"
+    },
+    {
+      "id": "t07",
+      "title": "Fictional queue topic 07",
+      "jd_tags": [
+        "sec-07",
+        "retries"
+      ],
+      "prerequisites": [
+        "t06"
+      ],
+      "phase": "foundation",
+      "track": "core"
+    },
+    {
+      "id": "t08",
+      "title": "Fictional queue topic 08",
+      "jd_tags": [
+        "sec-08",
+        "backoff"
+      ],
+      "prerequisites": [
+        "t07"
+      ],
+      "phase": "intermediate",
+      "track": "deep_dive"
+    },
+    {
+      "id": "t09",
+      "title": "Fictional queue topic 09",
+      "jd_tags": [
+        "sec-09",
+        "retries"
+      ],
+      "prerequisites": [
+        "t08"
+      ],
+      "phase": "advanced",
+      "track": "core"
+    },
+    {
+      "id": "t10",
+      "title": "Fictional queue topic 10",
+      "jd_tags": [
+        "sec-10",
+        "backoff"
+      ],
+      "prerequisites": [
+        "t09"
+      ],
+      "phase": "foundation",
+      "track": "deep_dive"
+    },
+    {
+      "id": "t11",
+      "title": "Fictional queue topic 11",
+      "jd_tags": [
+        "sec-11",
+        "retries"
+      ],
+      "prerequisites": [
+        "t10"
+      ],
+      "phase": "intermediate",
+      "track": "core"
+    },
+    {
+      "id": "t12",
+      "title": "Fictional queue topic 12",
+      "jd_tags": [
+        "sec-12",
+        "backoff"
+      ],
+      "prerequisites": [
+        "t11"
+      ],
+      "phase": "advanced",
+      "track": "deep_dive"
+    },
+    {
+      "id": "t13",
+      "title": "Fictional queue topic 13",
+      "jd_tags": [
+        "sec-01",
+        "retries"
+      ],
+      "prerequisites": [
+        "t12"
+      ],
+      "phase": "foundation",
+      "track": "core"
+    },
+    {
+      "id": "t14",
+      "title": "Fictional queue topic 14",
+      "jd_tags": [
+        "sec-02",
+        "backoff"
+      ],
+      "prerequisites": [
+        "t13"
+      ],
+      "phase": "intermediate",
+      "track": "deep_dive"
+    },
+    {
+      "id": "t15",
+      "title": "Fictional queue topic 15",
+      "jd_tags": [
+        "sec-03",
+        "retries"
+      ],
+      "prerequisites": [
+        "t14"
+      ],
+      "phase": "advanced",
+      "track": "core"
+    },
+    {
+      "id": "t16",
+      "title": "Fictional queue topic 16",
+      "jd_tags": [
+        "sec-04",
+        "backoff"
+      ],
+      "prerequisites": [
+        "t15"
+      ],
+      "phase": "foundation",
+      "track": "deep_dive"
+    },
+    {
+      "id": "t17",
+      "title": "Fictional queue topic 17",
+      "jd_tags": [
+        "sec-05",
+        "retries"
+      ],
+      "prerequisites": [
+        "t16"
+      ],
+      "phase": "intermediate",
+      "track": "core"
+    },
+    {
+      "id": "t18",
+      "title": "Fictional queue topic 18",
+      "jd_tags": [
+        "sec-06",
+        "backoff"
+      ],
+      "prerequisites": [
+        "t17"
+      ],
+      "phase": "advanced",
+      "track": "deep_dive"
+    },
+    {
+      "id": "t19",
+      "title": "Fictional queue topic 19",
+      "jd_tags": [
+        "sec-07",
+        "retries"
+      ],
+      "prerequisites": [
+        "t18"
+      ],
+      "phase": "foundation",
+      "track": "core"
+    },
+    {
+      "id": "t20",
+      "title": "Fictional queue topic 20",
+      "jd_tags": [
+        "sec-08",
+        "backoff"
+      ],
+      "prerequisites": [
+        "t19"
+      ],
+      "phase": "intermediate",
+      "track": "deep_dive"
+    },
+    {
+      "id": "t21",
+      "title": "Fictional queue topic 21",
+      "jd_tags": [
+        "sec-09",
+        "retries"
+      ],
+      "prerequisites": [
+        "t20"
+      ],
+      "phase": "advanced",
+      "track": "core"
+    },
+    {
+      "id": "t22",
+      "title": "Fictional queue topic 22",
+      "jd_tags": [
+        "sec-10",
+        "backoff"
+      ],
+      "prerequisites": [
+        "t21"
+      ],
+      "phase": "foundation",
+      "track": "deep_dive"
+    },
+    {
+      "id": "t23",
+      "title": "Fictional queue topic 23",
+      "jd_tags": [
+        "sec-11",
+        "retries"
+      ],
+      "prerequisites": [
+        "t22"
+      ],
+      "phase": "intermediate",
+      "track": "core"
+    },
+    {
+      "id": "t24",
+      "title": "Fictional queue topic 24",
+      "jd_tags": [
+        "sec-12",
+        "backoff"
+      ],
+      "prerequisites": [
+        "t23"
+      ],
+      "phase": "advanced",
+      "track": "deep_dive"
+    },
+    {
+      "id": "t25",
+      "title": "Fictional queue topic 25",
+      "jd_tags": [
+        "sec-01",
+        "retries"
+      ],
+      "prerequisites": [
+        "t24"
+      ],
+      "phase": "foundation",
+      "track": "core"
+    },
+    {
+      "id": "t26",
+      "title": "Fictional queue topic 26",
+      "jd_tags": [
+        "sec-02",
+        "backoff"
+      ],
+      "prerequisites": [
+        "t25"
+      ],
+      "phase": "intermediate",
+      "track": "deep_dive"
+    },
+    {
+      "id": "t27",
+      "title": "Fictional queue topic 27",
+      "jd_tags": [
+        "sec-03",
+        "retries"
+      ],
+      "prerequisites": [
+        "t26"
+      ],
+      "phase": "advanced",
+      "track": "core"
+    },
+    {
+      "id": "t28",
+      "title": "Fictional queue topic 28",
+      "jd_tags": [
+        "sec-04",
+        "backoff"
+      ],
+      "prerequisites": [
+        "t27"
+      ],
+      "phase": "foundation",
+      "track": "deep_dive"
+    },
+    {
+      "id": "t29",
+      "title": "Fictional queue topic 29",
+      "jd_tags": [
+        "sec-05",
+        "retries"
+      ],
+      "prerequisites": [
+        "t28"
+      ],
+      "phase": "intermediate",
+      "track": "core"
+    },
+    {
+      "id": "t30",
+      "title": "Fictional queue topic 30",
+      "jd_tags": [
+        "sec-06",
+        "backoff"
+      ],
+      "prerequisites": [
+        "t29"
+      ],
+      "phase": "advanced",
+      "track": "deep_dive"
+    },
+    {
+      "id": "t31",
+      "title": "Fictional queue topic 31",
+      "jd_tags": [
+        "sec-07",
+        "retries"
+      ],
+      "prerequisites": [
+        "t30"
+      ],
+      "phase": "foundation",
+      "track": "core"
+    },
+    {
+      "id": "t32",
+      "title": "Fictional queue topic 32",
+      "jd_tags": [
+        "sec-08",
+        "backoff"
+      ],
+      "prerequisites": [
+        "t31"
+      ],
+      "phase": "intermediate",
+      "track": "deep_dive"
+    },
+    {
+      "id": "t33",
+      "title": "Fictional queue topic 33",
+      "jd_tags": [
+        "sec-09",
+        "retries"
+      ],
+      "prerequisites": [
+        "t32"
+      ],
+      "phase": "advanced",
+      "track": "core"
+    },
+    {
+      "id": "t34",
+      "title": "Fictional queue topic 34",
+      "jd_tags": [
+        "sec-10",
+        "backoff"
+      ],
+      "prerequisites": [
+        "t33"
+      ],
+      "phase": "foundation",
+      "track": "deep_dive"
+    },
+    {
+      "id": "t35",
+      "title": "Fictional queue topic 35",
+      "jd_tags": [
+        "sec-11",
+        "retries"
+      ],
+      "prerequisites": [
+        "t34"
+      ],
+      "phase": "intermediate",
+      "track": "core"
+    },
+    {
+      "id": "t36",
+      "title": "Fictional queue topic 36",
+      "jd_tags": [
+        "sec-12",
+        "backoff"
+      ],
+      "prerequisites": [
+        "t35"
+      ],
+      "phase": "advanced",
+      "track": "deep_dive"
+    },
+    {
+      "id": "t37",
+      "title": "Fictional queue topic 37",
+      "jd_tags": [
+        "sec-01",
+        "retries"
+      ],
+      "prerequisites": [
+        "t36"
+      ],
+      "phase": "foundation",
+      "track": "core"
+    },
+    {
+      "id": "t38",
+      "title": "Fictional queue topic 38",
+      "jd_tags": [
+        "sec-02",
+        "backoff"
+      ],
+      "prerequisites": [
+        "t37"
+      ],
+      "phase": "intermediate",
+      "track": "deep_dive"
+    },
+    {
+      "id": "t39",
+      "title": "Fictional queue topic 39",
+      "jd_tags": [
+        "sec-03",
+        "retries"
+      ],
+      "prerequisites": [
+        "t38"
+      ],
+      "phase": "advanced",
+      "track": "core"
+    },
+    {
+      "id": "t40",
+      "title": "Fictional queue topic 40",
+      "jd_tags": [
+        "sec-04",
+        "backoff"
+      ],
+      "prerequisites": [
+        "t39"
+      ],
+      "phase": "foundation",
+      "track": "deep_dive"
+    },
+    {
+      "id": "t41",
+      "title": "Fictional queue topic 41",
+      "jd_tags": [
+        "sec-05",
+        "retries"
+      ],
+      "prerequisites": [
+        "t40"
+      ],
+      "phase": "intermediate",
+      "track": "core"
+    },
+    {
+      "id": "t42",
+      "title": "Fictional queue topic 42",
+      "jd_tags": [
+        "sec-06",
+        "backoff"
+      ],
+      "prerequisites": [
+        "t41"
+      ],
+      "phase": "advanced",
+      "track": "deep_dive"
+    },
+    {
+      "id": "t43",
+      "title": "Fictional queue topic 43",
+      "jd_tags": [
+        "sec-07",
+        "retries"
+      ],
+      "prerequisites": [
+        "t42"
+      ],
+      "phase": "foundation",
+      "track": "core"
+    },
+    {
+      "id": "t44",
+      "title": "Fictional queue topic 44",
+      "jd_tags": [
+        "sec-08",
+        "backoff"
+      ],
+      "prerequisites": [
+        "t43"
+      ],
+      "phase": "intermediate",
+      "track": "deep_dive"
+    },
+    {
+      "id": "t45",
+      "title": "Fictional queue topic 45",
+      "jd_tags": [
+        "sec-09",
+        "retries"
+      ],
+      "prerequisites": [
+        "t44"
+      ],
+      "phase": "advanced",
+      "track": "core"
+    },
+    {
+      "id": "t46",
+      "title": "Fictional queue topic 46",
+      "jd_tags": [
+        "sec-10",
+        "backoff"
+      ],
+      "prerequisites": [
+        "t45"
+      ],
+      "phase": "foundation",
+      "track": "deep_dive"
+    },
+    {
+      "id": "t47",
+      "title": "Fictional queue topic 47",
+      "jd_tags": [
+        "sec-11",
+        "retries"
+      ],
+      "prerequisites": [
+        "t46"
+      ],
+      "phase": "intermediate",
+      "track": "core"
+    },
+    {
+      "id": "t48",
+      "title": "Fictional queue topic 48",
+      "jd_tags": [
+        "sec-12",
+        "backoff"
+      ],
+      "prerequisites": [
+        "t47"
+      ],
+      "phase": "advanced",
+      "track": "deep_dive"
+    },
+    {
+      "id": "t49",
+      "title": "Fictional queue topic 49",
+      "jd_tags": [
+        "sec-01",
+        "retries"
+      ],
+      "prerequisites": [
+        "t48"
+      ],
+      "phase": "foundation",
+      "track": "core"
+    },
+    {
+      "id": "t50",
+      "title": "Fictional queue topic 50",
+      "jd_tags": [
+        "sec-02",
+        "backoff"
+      ],
+      "prerequisites": [
+        "t49"
+      ],
+      "phase": "intermediate",
+      "track": "deep_dive"
+    },
+    {
+      "id": "t51",
+      "title": "Fictional queue topic 51",
+      "jd_tags": [
+        "sec-03",
+        "retries"
+      ],
+      "prerequisites": [
+        "t50"
+      ],
+      "phase": "advanced",
+      "track": "core"
+    },
+    {
+      "id": "t52",
+      "title": "Fictional queue topic 52",
+      "jd_tags": [
+        "sec-04",
+        "backoff"
+      ],
+      "prerequisites": [
+        "t51"
+      ],
+      "phase": "foundation",
+      "track": "deep_dive"
+    },
+    {
+      "id": "t53",
+      "title": "Fictional queue topic 53",
+      "jd_tags": [
+        "sec-05",
+        "retries"
+      ],
+      "prerequisites": [
+        "t52"
+      ],
+      "phase": "intermediate",
+      "track": "core"
+    },
+    {
+      "id": "t54",
+      "title": "Fictional queue topic 54",
+      "jd_tags": [
+        "sec-06",
+        "backoff"
+      ],
+      "prerequisites": [
+        "t53"
+      ],
+      "phase": "advanced",
+      "track": "deep_dive"
+    },
+    {
+      "id": "t55",
+      "title": "Fictional queue topic 55",
+      "jd_tags": [
+        "sec-07",
+        "retries"
+      ],
+      "prerequisites": [
+        "t54"
+      ],
+      "phase": "foundation",
+      "track": "core"
+    },
+    {
+      "id": "t56",
+      "title": "Fictional queue topic 56",
+      "jd_tags": [
+        "sec-08",
+        "backoff"
+      ],
+      "prerequisites": [
+        "t55"
+      ],
+      "phase": "intermediate",
+      "track": "deep_dive"
+    },
+    {
+      "id": "t57",
+      "title": "Fictional queue topic 57",
+      "jd_tags": [
+        "sec-09",
+        "retries"
+      ],
+      "prerequisites": [
+        "t56"
+      ],
+      "phase": "advanced",
+      "track": "core"
+    },
+    {
+      "id": "t58",
+      "title": "Fictional queue topic 58",
+      "jd_tags": [
+        "sec-10",
+        "backoff"
+      ],
+      "prerequisites": [
+        "t57"
+      ],
+      "phase": "foundation",
+      "track": "deep_dive"
+    },
+    {
+      "id": "t59",
+      "title": "Fictional queue topic 59",
+      "jd_tags": [
+        "sec-11",
+        "retries"
+      ],
+      "prerequisites": [
+        "t58"
+      ],
+      "phase": "intermediate",
+      "track": "core"
+    },
+    {
+      "id": "t60",
+      "title": "Fictional queue topic 60",
+      "jd_tags": [
+        "sec-12",
+        "backoff"
+      ],
+      "prerequisites": [
+        "t59"
+      ],
+      "phase": "advanced",
+      "track": "deep_dive"
+    },
+    {
+      "id": "t61",
+      "title": "Fictional queue topic 61",
+      "jd_tags": [
+        "sec-01",
+        "retries"
+      ],
+      "prerequisites": [
+        "t60"
+      ],
+      "phase": "foundation",
+      "track": "core"
+    },
+    {
+      "id": "t62",
+      "title": "Fictional queue topic 62",
+      "jd_tags": [
+        "sec-02",
+        "backoff"
+      ],
+      "prerequisites": [
+        "t61"
+      ],
+      "phase": "intermediate",
+      "track": "deep_dive"
+    },
+    {
+      "id": "t63",
+      "title": "Fictional queue topic 63",
+      "jd_tags": [
+        "sec-03",
+        "retries"
+      ],
+      "prerequisites": [
+        "t62"
+      ],
+      "phase": "advanced",
+      "track": "core"
+    },
+    {
+      "id": "t64",
+      "title": "Fictional queue topic 64",
+      "jd_tags": [
+        "sec-04",
+        "backoff"
+      ],
+      "prerequisites": [
+        "t63"
+      ],
+      "phase": "foundation",
+      "track": "deep_dive"
+    },
+    {
+      "id": "t65",
+      "title": "Fictional queue topic 65",
+      "jd_tags": [
+        "sec-05",
+        "retries"
+      ],
+      "prerequisites": [
+        "t64"
+      ],
+      "phase": "intermediate",
+      "track": "core"
+    },
+    {
+      "id": "t66",
+      "title": "Fictional queue topic 66",
+      "jd_tags": [
+        "sec-06",
+        "backoff"
+      ],
+      "prerequisites": [
+        "t65"
+      ],
+      "phase": "advanced",
+      "track": "deep_dive"
+    },
+    {
+      "id": "t67",
+      "title": "Fictional queue topic 67",
+      "jd_tags": [
+        "sec-07",
+        "retries"
+      ],
+      "prerequisites": [
+        "t66"
+      ],
+      "phase": "foundation",
+      "track": "core"
+    },
+    {
+      "id": "t68",
+      "title": "Fictional queue topic 68",
+      "jd_tags": [
+        "sec-08",
+        "backoff"
+      ],
+      "prerequisites": [
+        "t67"
+      ],
+      "phase": "intermediate",
+      "track": "deep_dive"
+    },
+    {
+      "id": "t69",
+      "title": "Fictional queue topic 69",
+      "jd_tags": [
+        "sec-09",
+        "retries"
+      ],
+      "prerequisites": [
+        "t68"
+      ],
+      "phase": "advanced",
+      "track": "core"
+    },
+    {
+      "id": "t70",
+      "title": "Fictional queue topic 70",
+      "jd_tags": [
+        "sec-10",
+        "backoff"
+      ],
+      "prerequisites": [
+        "t69"
+      ],
+      "phase": "foundation",
+      "track": "deep_dive"
+    },
+    {
+      "id": "t71",
+      "title": "Fictional queue topic 71",
+      "jd_tags": [
+        "sec-11",
+        "retries"
+      ],
+      "prerequisites": [
+        "t70"
+      ],
+      "phase": "intermediate",
+      "track": "core"
+    },
+    {
+      "id": "t72",
+      "title": "Fictional queue topic 72",
+      "jd_tags": [
+        "sec-12",
+        "backoff"
+      ],
+      "prerequisites": [
+        "t71"
+      ],
+      "phase": "advanced",
+      "track": "deep_dive"
+    },
+    {
+      "id": "t73",
+      "title": "Fictional queue topic 73",
+      "jd_tags": [
+        "sec-01",
+        "retries"
+      ],
+      "prerequisites": [
+        "t72"
+      ],
+      "phase": "foundation",
+      "track": "core"
+    },
+    {
+      "id": "t74",
+      "title": "Fictional queue topic 74",
+      "jd_tags": [
+        "sec-02",
+        "backoff"
+      ],
+      "prerequisites": [
+        "t73"
+      ],
+      "phase": "intermediate",
+      "track": "deep_dive"
+    },
+    {
+      "id": "t75",
+      "title": "Fictional queue topic 75",
+      "jd_tags": [
+        "sec-03",
+        "retries"
+      ],
+      "prerequisites": [
+        "t74"
+      ],
+      "phase": "advanced",
+      "track": "core"
+    },
+    {
+      "id": "t76",
+      "title": "Fictional queue topic 76",
+      "jd_tags": [
+        "sec-04",
+        "backoff"
+      ],
+      "prerequisites": [
+        "t75"
+      ],
+      "phase": "foundation",
+      "track": "deep_dive"
+    },
+    {
+      "id": "t77",
+      "title": "Fictional queue topic 77",
+      "jd_tags": [
+        "sec-05",
+        "retries"
+      ],
+      "prerequisites": [
+        "t76"
+      ],
+      "phase": "intermediate",
+      "track": "core"
+    },
+    {
+      "id": "t78",
+      "title": "Fictional queue topic 78",
+      "jd_tags": [
+        "sec-06",
+        "backoff"
+      ],
+      "prerequisites": [
+        "t77"
+      ],
+      "phase": "advanced",
+      "track": "deep_dive"
+    },
+    {
+      "id": "t79",
+      "title": "Fictional queue topic 79",
+      "jd_tags": [
+        "sec-07",
+        "retries"
+      ],
+      "prerequisites": [
+        "t78"
+      ],
+      "phase": "foundation",
+      "track": "core"
+    },
+    {
+      "id": "t80",
+      "title": "Fictional queue topic 80",
+      "jd_tags": [
+        "sec-08",
+        "backoff"
+      ],
+      "prerequisites": [
+        "t79"
+      ],
+      "phase": "intermediate",
+      "track": "deep_dive"
+    }
+  ]
+}
