@@ -1,3 +1,5 @@
+import json
+
 from compendium.lanes import RunResult
 from conftest import write_gate, write_task
 from fakes import FakeClock, FakeRunner, make_driver
@@ -53,3 +55,36 @@ def test_gate_pass_and_missing_gate_leave_done_tasks_alone(vault, data_root):
     driver.check_gates()
     assert runner.calls == []
     assert "status: done" in (tasks / "C-04.md").read_text()
+
+
+def test_gate_value_is_never_parsed_as_path(vault, data_root):
+    tmp_path, tasks, lanes_root = vault
+    other = data_root / "gates" / "other.json"
+    write_task(
+        tasks, "C-10", status="done", tier=2, data_gate=str(other)
+    )
+    write_gate(data_root, "C-10", {"status": "PASS", "counts": {}})
+    other.write_text(json.dumps({"status": "FAIL", "counts": {"failed": 4}}))
+    make_lanes(tmp_path, 5)
+    runner = FakeRunner()
+    driver = make_driver(tmp_path, tasks, lanes_root, runner, FakeClock())
+    driver.check_gates()
+    assert runner.calls == []
+    assert "status: done" in (tasks / "C-10.md").read_text()
+
+
+def test_done_gated_task_reopens_on_canonical_gate_fail(vault, data_root):
+    tmp_path, tasks, lanes_root = vault
+    write_task(
+        tasks, "C-10", status="done", tier=2, data_gate="/not/a/path/used.json"
+    )
+    write_gate(data_root, "C-10", {"status": "FAIL", "counts": {"failed": 4}})
+    make_lanes(tmp_path, 5)
+    runner = FakeRunner(results=[RunResult(stdout="DECISION: retry")])
+    driver = make_driver(tmp_path, tasks, lanes_root, runner, FakeClock())
+    driver.check_gates()
+    note = (tasks / "C-10.md").read_text()
+    assert "status: todo" in note
+    assert "gate FAIL counts" in note
+    assert '"failed": 4' in note
+    assert (tmp_path / "escalations" / "C-10.md").exists()

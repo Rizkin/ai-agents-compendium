@@ -98,6 +98,7 @@ class LaneDriver:
         self.executor = ThreadPoolExecutor(max_workers=max_lanes)
         self.lanes: dict[int, object] = {}
         self.refusals: dict[str, str] = {}
+        self.stalled: dict[str, str] = {}
         self.paused_until: float | None = None
         self.usage_limit_hit = False
         self.stopped = False
@@ -127,6 +128,8 @@ class LaneDriver:
             for task in ready_tasks(self.tasks_dir):
                 if task.id in active_ids:
                     continue
+                if task.id in self.stalled:
+                    continue
                 if len(self.lanes) >= self.max_concurrent():
                     break
                 if task.tier not in self.tier_caps:
@@ -153,6 +156,7 @@ class LaneDriver:
         for n, lane in sorted(self.lanes.items()):
             lines.append(f"lane{n}: {lane.task.id} (tier {lane.task.tier}) running")
         lines += [f"refused: {r}" for r in self.refusals.values()]
+        lines += list(self.stalled.values())
         return lines
 
     def _write_status_if_due(self) -> None:
@@ -226,6 +230,8 @@ class LaneDriver:
                 self.usage_limit_hit = True
                 return
         if result.returncode == 0 and not result.timed_out:
+            if parse_task_note(task.path).status == "todo":
+                self.stalled[task.id] = f"{task.id}: exited without status change"
             return
         issue = "timed out" if result.timed_out else "lane failed"
         session_log = (result.stdout + "\n" + result.stderr).strip()[-4000:]
@@ -235,9 +241,9 @@ class LaneDriver:
         """Reopen done Tasks whose gate file now reports FAIL."""
         reopened = []
         for task in load_tasks(self.tasks_dir):
-            if task.status != "done" or task.data_gate is None:
+            if task.status != "done" or not task.data_gate:
                 continue
-            gate = read_gate(task.data_gate)
+            gate = read_gate(task.id)
             if gate.status != "FAIL":
                 continue
             self._reopen_with_gate(task, gate)
@@ -300,6 +306,7 @@ STOP_FLAG = "_stop"
 STATUS_FILE = "_status.md"
 OPPOSITE_TIER = {2: 3, 3: 2}
 USAGE_LIMIT_RE = re.compile(r"usage limit", re.IGNORECASE)
+TASK_ID_RE = re.compile(r"^[A-Za-z]+-\d+")
 RESET_TIME_RE = re.compile(r"resets?\s+(?:at\s+)?(\d{1,2}):(\d{2})", re.IGNORECASE)
 ENV_ALLOWLIST = ("PATH", "HOME", "TERM", "LANG", "USER", "COMPENDIUM_DATA")
 GIT_IDENTITY_VARS = (
@@ -423,30 +430,40 @@ def _frontmatter_fields(text: str) -> dict[str, str]:
 
 
 def _parse_ids(raw: str) -> list[str]:
+    raw = raw.strip().removeprefix("[").removesuffix("]")
     return [part.strip() for part in raw.split(",") if part.strip()]
+
+
+def _unquote(value: str) -> str:
+    value = value.strip()
+    if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+        return value[1:-1]
+    return value
+
+
+def _task_id(path: Path, fields: dict[str, str]) -> str:
+    explicit = fields.get("id", "").strip()
+    if explicit:
+        return explicit
+    match = TASK_ID_RE.match(path.stem)
+    return match.group(0) if match else path.stem
 
 
 def parse_task_note(path: Path) -> Task:
     fields = _frontmatter_fields(path.read_text())
     tier_raw = fields.get("tier", "")
     return Task(
-        id=fields.get("id") or path.stem,
+        id=_task_id(path, fields),
         status=fields.get("status", ""),
         blocked_by=_parse_ids(fields.get("blocked_by", "")),
         tier=int(tier_raw) if tier_raw.isdigit() else None,
-        data_gate=fields.get("data_gate") or None,
+        data_gate=_unquote(fields.get("data_gate", "")) or None,
         path=path,
     )
 
 
 def load_tasks(tasks_dir: Path) -> list[Task]:
     return [parse_task_note(p) for p in sorted(tasks_dir.glob("*.md"))]
-
-
-def gate_passes(task: Task) -> bool:
-    if task.data_gate is None:
-        return True
-    return read_gate(task.data_gate).status == "PASS"
 
 
 def ready_tasks(tasks_dir: Path) -> list[Task]:
@@ -458,7 +475,12 @@ def ready_tasks(tasks_dir: Path) -> list[Task]:
         deps_ok = all(
             dep in tasks and tasks[dep].status == "done" for dep in task.blocked_by
         )
-        if deps_ok and gate_passes(task):
+        gates_ok = all(
+            not tasks[dep].data_gate or read_gate(dep).status == "PASS"
+            for dep in task.blocked_by
+            if dep in tasks
+        )
+        if deps_ok and gates_ok:
             ready.append(task)
     return ready
 

@@ -3,8 +3,8 @@
 ## Glossary
 
 - **lane**: one git clone checkout of the repo; a build Task runs in exactly one lane, never two sessions in one checkout. Up to 5 lanes, scaled to 3 while a usage limit is in effect.
-- **ready-set**: the Tasks whose note says `status: todo`, whose `blocked_by` ids are all `done`, and whose `data_gate` file (if any) reports `PASS`.
-- **gate file**: JSON file under `COMPENDIUM_DATA/gates/` named per Task; its `status` field (PASS/FAIL) gates readiness, and a later FAIL on a done Task re-blocks it with counts and escalates.
+- **ready-set**: the Tasks whose note says `status: todo`, whose `blocked_by` ids are all `done`, and — for each blocker that produces a gate file — whose blocker's gate file reports `PASS`.
+- **gate file**: the JSON file `<COMPENDIUM_DATA>/gates/<task-id>.json` that a Task with a non-empty `data_gate` writes when its stage finishes; its `status` field (PASS/FAIL) gates the readiness of Tasks blocked on it, and a later FAIL on a done Task re-blocks it with counts and escalates.
 - **V0**: the first end-to-end bootstrap milestone of the compendium build (spec sections 1-12); C-00 exists to make V0's lane machinery runnable headless.
 - **escalation**: when a lane fails, times out, or hits a gate FAIL, the driver asks Opus with the task note and evidence; the one-word reply (retry, re-tier, split, re-spec, park) is applied to the note and written to `escalations/<task>.md`.
 
@@ -31,6 +31,16 @@
 **Decision.** The hook no longer resolves a base. For each pushed ref it enumerates exactly the objects the remote lacks — `git rev-list --objects <local_sha> --not --remotes=<remote>` (remote name from the hook's argv[1]) — and applies the path/hash/shingle/secret rules to each blob. Ancestor reachability keeps add-then-remove and merge-conflict-resolution leaks in range; anything already on the remote is excluded, so pushed history is never rescanned. `leakscan check --base --head` maps to the same enumeration with `--not base`. Blob sha256 allowlisting lives only in `<COMPENDIUM_DATA>/leakscan/allow-hashes.json` (outside git, hashes only, never content); a repo-local `leakscan-allow.json` is ignored and has been removed from the repo. No hash is ever added by hand in git.
 
 **Consequences.** No base resolution to get wrong; already-pushed objects are never rescanned. `check --base main --head HEAD` on this repo flags the historical synthetic-fixture blob (an old committed test fixture matching the secret patterns) until its hash is copied into the data-root allowlist; that copy happens outside git.
+
+## ADR: Task id from filename prefix; frontmatter lists and quotes
+
+**Status:** accepted (2026-11-14)
+
+**Context.** The first parser assumed a simplified note shape (`id:` field present, bare comma `blocked_by`). Real vault Task notes have no `id:` field, bracket lists (`blocked_by: [C-00, C-01]`), quoted wikilink values (`story: "[[...]]"`) and quoted or empty `data_gate`.
+
+**Decision.** The Task id is the filename prefix matching `^[A-Za-z]+-\d+` (`C-00-bootstrap.md` → `C-00`); an explicit `id:` field still wins. Launch commands, escalation files and status lines use this short id. `blocked_by` strips one surrounding `[` `]` and splits on commas; `[]` parses as empty. `data_gate` is unquoted; empty or missing means no gate. A non-empty `data_gate` is only a marker that this Task produces a gate file — it writes `<COMPENDIUM_DATA>/gates/<task-id>.json` when its stage finishes — and the value is never parsed as a path, so a `COMPENDIUM_DATA` override relocates every gate lookup. A todo Task is ready when every `blocked_by` Task is `done` and, for each blocker with a non-empty `data_gate`, that blocker's canonical gate file reports PASS; a missing or unreadable gate file reads as FAIL, and a Task's own gate is never its own precondition. `check_gates` reopens a done Task whose canonical gate file reports FAIL (counts attached, escalation), and its dependents are then not ready. The driver only reads Task status: `/forge next` (the lane command) owns the `doing`/`done` writes, and the driver mutates status only for escalation outcomes (retry/re-tier → `todo`, split/re-spec/gate FAIL → `blocked`, park/unparseable → `parked`). A lane that exits rc 0 while the note still reads `todo` is added to an in-memory per-run set, shown in `_status.md` as `<id>: exited without status change`, and is not relaunched in that run — a fresh driver run relaunches it. A usage-limit pause never adds to that set, so the paused Task relaunches after the reset; rc != 0 or timeout still escalates. Wikilink values are opaque text the field parser never looks inside, so they cannot break frontmatter parsing. `_update_note` edits only the `status`/`tier` lines in place and appends the counts line to the body, leaving every other frontmatter line byte-identical (round-trip test).
+
+**Consequences.** Fixtures in `tests/conftest.py` keep the simplified shape for existing behavior tests; `tests/test_lanes_real_format.py` pins the real shape with a synthetic copy. Notes whose filename lacks the prefix fall back to the full stem.
 
 ## Known limitations (follow-up)
 

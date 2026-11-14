@@ -56,6 +56,23 @@ def test_stop_method_drains_and_blocks_new_launches(vault):
     assert len(runner.calls) == 1
 
 
+def test_lane_running_at_stop_not_relaunched(vault):
+    tmp_path, tasks, lanes_root = vault
+    write_task(tasks, "C-07", tier=2)
+    make_lanes(tmp_path, 5)
+    release = threading.Event()
+    runner = FakeRunner(gate=lambda: release.wait(5))
+    driver = make_driver(tmp_path, tasks, lanes_root, runner, FakeClock())
+    driver.tick()
+    driver.stop()
+    driver.tick()
+    release.set()
+    driver.drain()
+    driver.tick()
+    driver.drain()
+    assert len(runner.calls) == 1
+
+
 def test_stop_flag_file_blocks_new_launches(vault):
     tmp_path, tasks, lanes_root = vault
     write_task(tasks, "C-07", tier=2)
