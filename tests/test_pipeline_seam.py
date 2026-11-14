@@ -1137,6 +1137,55 @@ def test_pool_defaults_to_16_workers(tmp_path):
     assert load_pool_config(bare).workers == DEFAULT_WORKERS
 
 
+class StopFlagWritingRunner(FakeRouteRunner):
+    """Writes the runner's stop flag on its first route call, so the run is
+    draining while the escalation waits out a long quota pause."""
+
+    def __init__(self, clock, stop_path, **kwargs):
+        super().__init__(clock, **kwargs)
+        self.stop_path = stop_path
+
+    def run(self, cmd, cwd, env=None, timeout=None, stdin_text=None):
+        self.stop_path.write_text("")
+        return super().run(cmd, cwd, env, timeout, stdin_text)
+
+
+def test_drain_keeps_the_run_lease_alive_past_1800s(tmp_path, monkeypatch):
+    monkeypatch.setenv("COMPENDIUM_DATA", str(tmp_path / "data"))
+    clock = FakeClock()
+    store = make_store(tmp_path)
+    key = store.enqueue(stage="s1", job_type="synth", prompt_version="v1",
+                        prompt="@INVALID@ @OPUS_ACCEPT@ synthetic job",
+                        inputs={"n": 1})
+    from compendium.pipeline.pool import load_pool_config
+    from compendium.pipeline.queue import LEASE_S
+    from compendium.pipeline.runner import Runner
+    from compendium.routes import load_routes
+
+    routes_path = make_routes(tmp_path, worker_names=("haiku",))
+    pool_cfg = load_pool_config(make_pool_config(tmp_path, worker_routes=("haiku",)))
+    stop_path = tmp_path / "stop"
+    route_runner = StopFlagWritingRunner(clock, stop_path, bad_routes=("haiku",))
+    pool = Pool(load_routes(routes_path), pool_cfg, route_runner, clock, store=store)
+    reset = clock.now() + 2500.0
+    pool.note_quota("opus", reset)
+    start = clock.now()
+    heartbeats = []
+    original_heartbeat = store.heartbeat_run
+
+    def spy_heartbeat(run_id):
+        heartbeats.append(clock.now())
+        original_heartbeat(run_id)
+
+    store.heartbeat_run = spy_heartbeat
+    Runner(store, pool, clock, "s1", status_path=None, stop_path=stop_path).run()
+    assert store.state(key) == "done"
+    assert max(heartbeats) >= start + LEASE_S, (
+        f"the lease was not heartbeated during the drain "
+        f"(max {max(heartbeats)}, lease needs {start + LEASE_S})"
+    )
+
+
 def test_killed_run_resumes_without_loss_or_double_run(tmp_path, monkeypatch):
     monkeypatch.setenv("COMPENDIUM_DATA", str(tmp_path / "data"))
     monkeypatch.setenv("FAKE_ROUTE_RECORD", str(tmp_path / "argv.jsonl"))

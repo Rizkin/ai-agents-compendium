@@ -99,8 +99,16 @@ class Runner:
                 futures.append(executor.submit(self._worker, job, route))
                 self._reap(futures)
                 self._write_status_if_due()
-            for future in futures:
-                future.result()
+            while futures:
+                self.store.heartbeat_run(self.run_id)
+                done_now = [f for f in futures if f.done()]
+                if done_now:
+                    for future in done_now:
+                        future.result()
+                        futures.remove(future)
+                else:
+                    wait(futures, return_when=FIRST_COMPLETED,
+                         timeout=STATUS_WAKE_S)
         finally:
             executor.shutdown()
             self.store.release_run(self.run_id)
