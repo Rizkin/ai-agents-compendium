@@ -1,7 +1,7 @@
 """Seam tests for the C-04 region-anchoring spike."""
 
 from compendium.spike_anchor import Y_TOLERANCE, anchor, read_outline
-from tests.synthetic_pdf import make_book
+from synthetic_pdf import make_book
 
 
 def test_outline_leaves_anchor_to_page_and_y(tmp_path):
