@@ -22,15 +22,15 @@
 
 **Consequences.** Child processes see only the variables needed to run git/python; a planted secret in the parent env cannot reach a lane. Tests assert absence by key name and a fake sentinel value, never by printing environment content.
 
-## ADR: per-commit push scan with a synthetic-fixture blob allowlist
+## ADR: object-based push scan with a data-root blob allowlist
 
-**Status:** accepted (2026-11-14)
+**Status:** accepted (2026-11-14; supersedes the per-commit range walk)
 
-**Context.** Round-3 review requires the leakscan to scan every commit in the pushed range, not just the net diff, so add-then-remove leaks are caught. The branch's own history (immutable by project rule) contains an older version of `tests/test_leakscan.py` whose synthetic fixture (an Anthropic API-key-shaped string, runtime-built since commit a4b9b5e) matches the secret patterns, so a per-commit scan of `main..HEAD` blocks the branch itself.
+**Context.** The per-commit `base..head` walk failed review twice: it had to resolve a base (origin/HEAD fallback, merge-base, empty-tree hack) and a wrong base silently under- or over-scanned the pushed objects.
 
-**Decision.** `scan_diff` walks `git rev-list base..head` and scans each commit's changed files pairwise, so a secret added and later removed is still flagged. Blobs whose sha256 is listed in `<repo>/leakscan-allow.json` skip the content checks (path rule still applies). The allowlist stores hashes only, never content, and currently holds exactly one hash: the historical synthetic-fixture blob. New fixtures must keep being built at runtime; the allowlist never grows for new content.
+**Decision.** The hook no longer resolves a base. For each pushed ref it enumerates exactly the objects the remote lacks — `git rev-list --objects <local_sha> --not --remotes=<remote>` (remote name from the hook's argv[1]) — and applies the path/hash/shingle/secret rules to each blob. Ancestor reachability keeps add-then-remove and merge-conflict-resolution leaks in range; anything already on the remote is excluded, so pushed history is never rescanned. `leakscan check --base --head` maps to the same enumeration with `--not base`. Blob sha256 allowlisting lives only in `<COMPENDIUM_DATA>/leakscan/allow-hashes.json` (outside git, hashes only, never content); a repo-local `leakscan-allow.json` is ignored and has been removed from the repo. No hash is ever added by hand in git.
 
-**Consequences.** Add-then-remove leaks anywhere in a pushed range are blocked, while the branch's own immutable history passes the scan. A reverted-to-allowlisted blob would silently skip content checks, which is acceptable because the allowlisted content is a known synthetic fixture.
+**Consequences.** No base resolution to get wrong; already-pushed objects are never rescanned. `check --base main --head HEAD` on this repo flags the historical synthetic-fixture blob (an old committed test fixture matching the secret patterns) until its hash is copied into the data-root allowlist; that copy happens outside git.
 
 ## Rules reminder
 
