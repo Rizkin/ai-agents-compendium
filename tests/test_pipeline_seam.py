@@ -594,31 +594,30 @@ def test_crash_in_escalated_state_is_resumed(tmp_path, monkeypatch):
     assert store.state(key) == "done"
 
 
-class EscalationProbeRunner(FakeRouteRunner):
-    """Detects overlapping opus calls in real time; the first opus caller
-    holds the door open so a second unserialised caller must walk in."""
+class OpusConcurrencyProbe(FakeRouteRunner):
+    """Counts overlapping opus calls in real time; the opus call holds the
+    route for 31 fake seconds, so a second caller must wait for the slot."""
 
     def __init__(self, clock, **kwargs):
         super().__init__(clock, **kwargs)
         self._lock = threading.Lock()
         self._concurrent = 0
         self.max_concurrent = 0
-        self._second_inside = threading.Event()
 
     def run(self, cmd, cwd, env=None, timeout=None, stdin_text=None):
-        if "--opus" in cmd:
+        opus = "--opus" in cmd
+        if opus:
             with self._lock:
                 self._concurrent += 1
-                am_first = self._concurrent == 1
                 self.max_concurrent = max(self.max_concurrent, self._concurrent)
-                if self._concurrent >= 2:
-                    self._second_inside.set()
-            if am_first:
-                self._second_inside.wait(timeout=2.0)
-            time.sleep(0.05)
-            with self._lock:
-                self._concurrent -= 1
-        return super().run(cmd, cwd, env, timeout, stdin_text)
+        try:
+            if opus:
+                self.clock.sleep(31.0)
+            return super().run(cmd, cwd, env, timeout, stdin_text)
+        finally:
+            if opus:
+                with self._lock:
+                    self._concurrent -= 1
 
 
 def test_escalation_calls_respect_the_route_concurrency_cap(tmp_path, monkeypatch):
@@ -628,7 +627,7 @@ def test_escalation_calls_respect_the_route_concurrency_cap(tmp_path, monkeypatc
         store.enqueue(stage="s1", job_type="synth", prompt_version="v1",
                       prompt=f"@INVALID@ @OPUS_ACCEPT@ synthetic job {n}",
                       inputs={"n": n})
-    runner = EscalationProbeRunner(FakeClock(), bad_routes=("haiku", "glm"))
+    runner = OpusConcurrencyProbe(FakeClock(), bad_routes=("haiku", "glm"))
     routes = make_routes(tmp_path, worker_names=("haiku", "glm"))
     pool_cfg = make_pool_config(
         tmp_path, worker_routes=("haiku", "glm"), opus_max_concurrency=1
@@ -639,15 +638,40 @@ def test_escalation_calls_respect_the_route_concurrency_cap(tmp_path, monkeypatc
                  "--pool-config", str(pool_cfg)],
                 clock=FakeClock(), route_runner=runner) == 0
     assert store.counts("s1")["done"] == 2
-    assert len([c for c in runner.calls if c["route"] == "opus"]) == 2
+    opus_calls = [c for c in runner.calls if c["route"] == "opus"]
+    assert len(opus_calls) == 2
+    assert opus_calls[0]["t"] + 31.0 <= opus_calls[1]["t"], (
+        "the second escalation must wait for the slot instead of bypassing the cap"
+    )
     assert runner.max_concurrent == 1, (
         f"opus calls overlapped: max_concurrent={runner.max_concurrent}"
     )
 
 
-def test_escalation_calls_respect_the_route_pause(tmp_path, monkeypatch):
+class SlotReleasingClock(FakeClock):
+    """Fake clock that frees a pre-taken route slot once the fake clock has
+    run far enough, so a slot wait driven by the clock can be tested."""
+
+    def __init__(self):
+        super().__init__()
+        self.release_state = None
+        self.release_at = None
+        self.released = False
+
+    def sleep(self, seconds):
+        super().sleep(seconds)
+        if (
+            not self.released
+            and self.release_at is not None
+            and self.now() >= self.release_at
+        ):
+            self.released = True
+            self.release_state.give_slot()
+
+
+def test_a_31s_slot_wait_ends_escalated_not_unresolved(tmp_path, monkeypatch):
     monkeypatch.setenv("COMPENDIUM_DATA", str(tmp_path / "data"))
-    clock = FakeClock()
+    clock = SlotReleasingClock()
     store = make_store(tmp_path)
     key = store.enqueue(stage="s1", job_type="synth", prompt_version="v1",
                         prompt="@INVALID@ @OPUS_ACCEPT@ synthetic job",
@@ -657,17 +681,22 @@ def test_escalation_calls_respect_the_route_pause(tmp_path, monkeypatch):
     from compendium.routes import load_routes
 
     routes_path = make_routes(tmp_path, worker_names=("haiku", "glm"))
-    pool_cfg = load_pool_config(make_pool_config(tmp_path, worker_routes=("haiku", "glm")))
-    pool = Pool(load_routes(routes_path), pool_cfg,
-                FakeRouteRunner(clock, bad_routes=("haiku", "glm")), clock,
-                store=store)
-    pool.states["opus"].pause(clock.now() + 10_000.0)
-    runner = Runner(store, pool, clock, "s1", status_path=None)
-    runner.run()
-    assert store.state(key) == "unresolved"
-    assert "paused" in store.errors(key)
-    opus_calls = [c for c in pool.runner.calls if c["route"] == "opus"]
-    assert opus_calls == []
+    pool_cfg = load_pool_config(make_pool_config(
+        tmp_path, worker_routes=("haiku", "glm"), opus_max_concurrency=1
+    ))
+    route_runner = FakeRouteRunner(clock, bad_routes=("haiku", "glm"))
+    pool = Pool(load_routes(routes_path), pool_cfg, route_runner, clock, store=store)
+    assert pool.states["opus"].take_slot()
+    clock.release_state = pool.states["opus"]
+    clock.release_at = clock.now() + 33.0
+    Runner(store, pool, clock, "s1", status_path=None).run()
+    release_at = clock.release_at
+    assert store.state(key) != "unresolved", store.errors(key)
+    assert store.state(key) == "done"
+    opus_calls = [c for c in route_runner.calls if c["route"] == "opus"]
+    assert len(opus_calls) == 1
+    assert opus_calls[0]["t"] >= release_at
+    assert "capacity" not in (store.errors(key) or "")
 
 
 class BlockingRouteRunner:
