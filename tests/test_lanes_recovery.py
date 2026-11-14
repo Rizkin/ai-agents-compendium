@@ -2,7 +2,7 @@ import threading
 
 import pytest
 
-from compendium.lanes import RunResult
+from compendium.lanes import RunResult, parse_task_note
 from conftest import write_task
 from fakes import FakeClock, FakeRunner, make_driver
 from test_lanes_driver import make_lanes
@@ -110,3 +110,28 @@ def test_in_lane_stranded_not_requeued_on_next_tick(vault):
     assert len(runner.calls) == 1
     release.set()
     driver.drain()
+
+
+@pytest.mark.parametrize("status", ["done", "blocked", "todo"])
+def test_queued_relaunch_dropped_when_note_not_doing(vault, status):
+    tmp_path, tasks, lanes_root = vault
+    path = write_task(tasks, "C-01", tier=2, status=status, blocked_by=["C-99"])
+    make_lanes(tmp_path, 5)
+    runner = FakeRunner()
+    driver = make_driver(tmp_path, tasks, lanes_root, runner, FakeClock())
+    driver.pending_relaunches.append(parse_task_note(path))
+    driver.tick()
+    assert runner.calls == []
+    assert driver.pending_relaunches == []
+
+
+def test_queued_relaunch_dropped_when_needs_user(vault):
+    tmp_path, tasks, lanes_root = vault
+    path = write_task(tasks, "C-01", tier=2, status="doing", needs_user=True)
+    make_lanes(tmp_path, 5)
+    runner = FakeRunner()
+    driver = make_driver(tmp_path, tasks, lanes_root, runner, FakeClock())
+    driver.pending_relaunches.append(parse_task_note(path))
+    driver.tick()
+    assert runner.calls == []
+    assert driver.pending_relaunches == []

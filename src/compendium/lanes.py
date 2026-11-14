@@ -185,7 +185,7 @@ class LaneDriver:
             if task.id in active_ids:
                 continue
             fresh = parse_task_note(task.path)
-            if fresh.needs_user:
+            if fresh.status != "doing" or fresh.needs_user:
                 continue
             if len(self.lanes) >= self.max_concurrent():
                 self.pending_relaunches.append(task)
