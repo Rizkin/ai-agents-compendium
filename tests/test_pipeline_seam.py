@@ -293,6 +293,59 @@ def test_token_bucket_spaces_calls(tmp_path, monkeypatch):
     assert stamps[-1] - stamps[0] >= 1.4
 
 
+class SlowFakeClock(FakeClock):
+    """Fake clock whose sleeps also consume scaled real time, so real-time
+    file mtimes can be asserted against fake-clock durations."""
+
+    scale = 0.001
+
+    def sleep(self, seconds):
+        super().sleep(seconds)
+        time.sleep(seconds * self.scale)
+
+
+def test_status_note_is_rewritten_while_a_route_call_blocks(tmp_path, monkeypatch):
+    monkeypatch.setenv("COMPENDIUM_DATA", str(tmp_path / "data"))
+    clock = SlowFakeClock()
+    routes = make_routes(tmp_path, worker_names=("haiku",))
+    pool_cfg = make_pool_config(tmp_path, worker_routes=("haiku",), max_concurrency=1)
+    store = make_store(tmp_path)
+    store.enqueue(stage="s1", job_type="synth", prompt_version="v1",
+                  prompt="@OK@ slow synthetic job", inputs={"n": 1})
+    status_path = tmp_path / "status.md"
+    mtimes = []
+
+    class SlowRouteRunner:
+        def run(self, cmd, cwd, env=None, timeout=None, stdin_text=None):
+            deadline = time.monotonic() + 5
+            while not status_path.exists() and time.monotonic() < deadline:
+                time.sleep(0.01)
+            assert status_path.exists(), "no status note was written before dispatch"
+            mtimes.append(status_path.stat().st_mtime_ns)
+            clock.sleep(400.0)
+            mtimes.append(status_path.stat().st_mtime_ns)
+            return RunResult(
+                returncode=0,
+                stdout=json.dumps({"answer": "ok", "prompt_chars": len(stdin_text or "")}),
+            )
+
+    route_runner = SlowRouteRunner()
+    from compendium.pipeline.pool import Pool, load_pool_config
+    from compendium.pipeline.runner import Runner
+    from compendium.routes import load_routes
+
+    pool = Pool(load_routes(routes), load_pool_config(pool_cfg), route_runner,
+                clock, store=store)
+    runner = Runner(store, pool, clock, "s1", status_path=status_path,
+                    status_interval_s=100.0)
+    runner.run()
+    assert store.counts("s1")["done"] == 1
+    assert len(mtimes) == 2
+    assert mtimes[1] > mtimes[0], (
+        "the status note was not rewritten while the route call was in flight"
+    )
+
+
 class ScriptedRouteRunner:
     """In-process stand-in for the route process boundary; the haiku route hits
     its quota on the first call, every other call is a valid reply."""
