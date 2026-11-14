@@ -1,3 +1,5 @@
+import threading
+
 from conftest import write_task
 from fakes import FakeClock, FakeRunner, make_driver
 
@@ -30,6 +32,20 @@ def test_launch_command_shape_and_lane_assignment(vault):
     assert cwd == str(lanes_root / "ai-agents-compendium-lane1")
     assert timeout == 7200
     assert env["PATH"].startswith("/opt/nvm/bin:")
+
+
+def test_running_task_not_relaunched_on_next_tick(vault):
+    tmp_path, tasks, lanes_root = vault
+    write_task(tasks, "C-07", tier=2)
+    make_lanes(tmp_path, 5)
+    release = threading.Event()
+    runner = FakeRunner(gate=lambda: release.wait(5))
+    driver = make_driver(tmp_path, tasks, lanes_root, runner, FakeClock())
+    driver.tick()
+    driver.tick()
+    release.set()
+    driver.drain()
+    assert len(runner.calls) == 1
 
 
 def test_tier2_cap_is_two(vault):

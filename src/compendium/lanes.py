@@ -113,7 +113,10 @@ class LaneDriver:
         if not self.stopped and not (
             self.paused_until is not None and self.clock.now() < self.paused_until
         ):
+            active_ids = {lane.task.id for lane in self.lanes.values()}
             for task in ready_tasks(self.tasks_dir):
+                if task.id in active_ids:
+                    continue
                 if len(self.lanes) >= self.max_concurrent():
                     break
                 if task.tier not in self.tier_caps:
