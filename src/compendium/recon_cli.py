@@ -11,6 +11,7 @@ from .recon import (
     DEFAULT_MAX_PAGES,
     DEFAULT_SITEMAP_DEPTH,
     DEFAULT_USER_AGENT,
+    TRIAGE_PAGES_PER_UNIT,
     crawl_seed,
 )
 from .recon_fetchers import PlaywrightFetcher, StaticFetcher
@@ -98,7 +99,7 @@ def run(args: argparse.Namespace) -> int:
         "fetcher": args.fetcher,
         "rendered": bool(args.render),
         "rate_s": args.rate,
-        "triage_pages_per_unit": 25,
+        "triage_pages_per_unit": TRIAGE_PAGES_PER_UNIT,
         "seeds": [report.as_dict() for report in reports],
         "totals": totals,
     }
