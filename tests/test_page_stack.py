@@ -79,6 +79,21 @@ def test_sample_pdf_background_reaches_every_edge(tmp_path):
 
 
 @pytest.mark.local
+def test_diagram_region_background_is_page_colour(tmp_path):
+    out = tmp_path / "sample.pdf"
+    assert main([str(out)]) == 0
+    pdf = pdfium.PdfDocument(out)
+    image = pdf[0].render(scale=RENDER_SCALE).to_pil().convert("RGB")
+    pdf.close()
+    diagram = image.crop((int(60 * RENDER_SCALE), int(90 * RENDER_SCALE), int(552 * RENDER_SCALE), int(300 * RENDER_SCALE)))
+    colors = diagram.getcolors(maxcolors=1 << 16)
+    assert colors is not None
+    dominant = max(colors, key=lambda entry: entry[0])[1]
+    assert all(abs(channel - v) <= 6 for channel, v in zip(dominant, DARK))
+    assert [entry for entry in colors if min(entry[1]) >= 248] == []
+
+
+@pytest.mark.local
 def test_sample_pdf_has_text_widget(tmp_path):
     out = tmp_path / "sample.pdf"
     main([str(out)])

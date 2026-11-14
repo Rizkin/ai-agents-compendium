@@ -32,6 +32,7 @@ HEADING_COLOR = (0.91, 0.93, 0.96)
 DOT_SOURCE = """
 digraph probe {
   rankdir=LR;
+  graph [bgcolor="transparent"];
   node [shape=box style=rounded fontcolor="#E8ECF4" color="#5A6478" fontname="Inter"];
   edge [color="#5A6478" fontcolor="#E8ECF4" fontname="Inter"];
   ingest -> forge [label="synthetic"];
