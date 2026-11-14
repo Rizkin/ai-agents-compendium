@@ -29,6 +29,7 @@ class Task:
     escalations: int = 0
     needs_user: bool = False
     blocked_reason: str | None = None
+    relaunches: int = 0
 
 
 @dataclass(frozen=True)
@@ -63,12 +64,23 @@ class SubprocessRunner:
 
 
 LANE_COMMAND = ("claude", "-p", "--model", "haiku", "--permission-mode", "auto")
+HEADLESS_LANE_PROMPT = (
+    "You are a headless lane. Never use run_in_background. "
+    "Run bin/build and every long command in the foreground. "
+    "Do not end your turn until the Task is merged or blocked."
+)
 DEFAULT_TASK_TIMEOUT_S = 7200.0
+LANE_BASH_TIMEOUT_MS = "3600000"
 DEFAULT_TIER_CAPS = {2: 2, 3: 4}
 
 
 def lane_command(task_id: str) -> list[str]:
-    return [*LANE_COMMAND, f"/forge next ai-agents-compendium {task_id}"]
+    return [
+        *LANE_COMMAND,
+        "--append-system-prompt",
+        HEADLESS_LANE_PROMPT,
+        f"/forge next ai-agents-compendium {task_id}",
+    ]
 
 
 class LaneDriver:
@@ -87,6 +99,7 @@ class LaneDriver:
         task_timeout_s: float = DEFAULT_TASK_TIMEOUT_S,
         nvm_bin: str | None = None,
         status_interval_s: float = 300.0,
+        builder_alive=None,
     ):
         self.tasks_dir = Path(tasks_dir)
         self.vault_dir = Path(vault_dir)
@@ -107,6 +120,9 @@ class LaneDriver:
         self.stopped = False
         self.status_interval_s = status_interval_s
         self.last_status_write: float | None = None
+        self.builder_alive = builder_alive or default_builder_alive
+        self.pending_relaunches: list[Task] = []
+        self.recovered: set[str] = set()
 
     def lane_dir(self, n: int) -> Path:
         return self.lanes_root / f"{self.repo_name}-lane{n}"
@@ -127,7 +143,13 @@ class LaneDriver:
         if not self.stopped and not (
             self.paused_until is not None and self.clock.now() < self.paused_until
         ):
-            active_ids = {lane.task.id for lane in self.lanes.values()}
+            lane_ids = {lane.task.id for lane in self.lanes.values()}
+            queued_ids = {t.id for t in self.pending_relaunches}
+            self._recover_stranded(lane_ids | queued_ids)
+            self._consume_relaunches(lane_ids)
+            active_ids = {lane.task.id for lane in self.lanes.values()} | {
+                t.id for t in self.pending_relaunches
+            }
             for task in ready_tasks(self.tasks_dir):
                 if task.id in active_ids:
                     continue
@@ -147,6 +169,41 @@ class LaneDriver:
                     continue
                 self._launch(task)
         self._write_status_if_due()
+
+    def _recover_stranded(self, active_ids: set[str]) -> None:
+        for task in load_tasks(self.tasks_dir):
+            if (
+                task.status == "doing"
+                and task.relaunches >= 1
+                and not task.needs_user
+                and task.id not in active_ids
+                and task.id not in self.recovered
+                and not self.builder_alive(task)
+            ):
+                self.recovered.add(task.id)
+                self.pending_relaunches.append(task)
+
+    def _consume_relaunches(self, active_ids: set[str]) -> None:
+        pending, self.pending_relaunches = self.pending_relaunches, []
+        for task in pending:
+            if task.id in active_ids:
+                continue
+            fresh = parse_task_note(task.path)
+            if fresh.status != "doing" or fresh.needs_user:
+                continue
+            if len(self.lanes) >= self.max_concurrent():
+                self.pending_relaunches.append(task)
+                continue
+            if fresh.tier not in self.tier_caps:
+                self.refusals[fresh.id] = (
+                    f"{fresh.id}: tier {fresh.tier} refused "
+                    "(builders run at tier 2 or 3 only)"
+                )
+                continue
+            if self.tier_running(fresh.tier) >= self.tier_caps[fresh.tier]:
+                self.pending_relaunches.append(task)
+                continue
+            self._launch(fresh)
 
     def _check_stop_flag(self) -> None:
         if (self.vault_dir / "lanes" / STOP_FLAG).exists():
@@ -201,11 +258,14 @@ class LaneDriver:
         if not self.lane_dir(n).is_dir():
             self.refusals[task.id] = f"{task.id}: lane clone missing: {self.lane_dir(n)}"
             return
+        env = self.child_env()
+        env["BASH_DEFAULT_TIMEOUT_MS"] = LANE_BASH_TIMEOUT_MS
+        env["BASH_MAX_TIMEOUT_MS"] = LANE_BASH_TIMEOUT_MS
         future = self.executor.submit(
             self.runner.run,
             lane_command(task.id),
             self.lane_dir(n),
-            self.child_env(),
+            env,
             self.task_timeout_s,
         )
         self.lanes[n] = _LaneRun(task, future)
@@ -248,10 +308,34 @@ class LaneDriver:
         if result.returncode == 0 and not result.timed_out:
             if fresh.status == "todo":
                 self.stalled[task.id] = f"{task.id}: exited without status change"
+            elif fresh.status == "doing":
+                self._exit_safety_net(task, fresh, result)
             return
         issue = "timed out" if result.timed_out else "lane failed"
         session_log = (result.stdout + "\n" + result.stderr).strip()[-4000:]
         self._escalate(task, issue, f"Session log (tail):\n{session_log}", lane_rc=result.returncode)
+
+    def _exit_safety_net(self, task: Task, fresh: Task, result: RunResult) -> None:
+        if self.builder_alive(fresh):
+            return
+        if fresh.relaunches >= MAX_LANE_RELAUNCHES:
+            _update_note(
+                fresh,
+                "blocked",
+                needs_user=True,
+                blocked_reason="HARD: lane keeps exiting mid-Task",
+            )
+            self._write_escalation(
+                task,
+                "lane keeps exiting mid-Task",
+                None,
+                f"{task.id} blocked as hard error",
+                lane_rc=result.returncode,
+                hard=True,
+            )
+            return
+        _update_note(fresh, fresh.status, relaunches=fresh.relaunches + 1)
+        self.pending_relaunches.append(fresh)
 
     def check_gates(self) -> list[str]:
         """Reopen done Tasks whose gate file exists and reports FAIL."""
@@ -360,6 +444,7 @@ class LaneDriver:
 
 DECISIONS = ("retry", "re-tier", "split", "re-spec", "park")
 ESCALATION_TIMEOUT_S = 1800.0
+MAX_LANE_RELAUNCHES = 2
 STOP_FLAG = "_stop"
 STATUS_FILE = "_status.md"
 OPPOSITE_TIER = {2: 3, 3: 2}
@@ -428,6 +513,7 @@ def _update_note(
     escalations: int | None = None,
     needs_user: bool | None = None,
     blocked_reason: str | None = None,
+    relaunches: int | None = None,
 ) -> None:
     text = task.path.read_text()
     match = _FRONTMATTER.match(text)
@@ -446,6 +532,8 @@ def _update_note(
             line = f"needs_user: {'true' if needs_user else 'false'}"
         elif line.startswith("blocked_reason:") and blocked_reason is not None:
             line = f'blocked_reason: "{blocked_reason}"'
+        elif line.startswith("lane_relaunches:") and relaunches is not None:
+            line = f"lane_relaunches: {relaunches}"
         lines.append(line)
     missing = []
     if escalations is not None and not any(
@@ -460,6 +548,10 @@ def _update_note(
         line.startswith("blocked_reason:") for line in lines
     ):
         missing.append(f'blocked_reason: "{blocked_reason}"')
+    if relaunches is not None and not any(
+        line.startswith("lane_relaunches:") for line in lines
+    ):
+        missing.append(f"lane_relaunches: {relaunches}")
     if missing:
         closing = max(i for i, line in enumerate(lines) if line.strip() == "---")
         lines[closing:closing] = missing
@@ -540,6 +632,7 @@ def parse_task_note(path: Path) -> Task:
     fields = _frontmatter_fields(path.read_text())
     tier_raw = fields.get("tier", "")
     escalations_raw = _unquote(fields.get("escalations", "")).strip()
+    relaunches_raw = _unquote(fields.get("lane_relaunches", "")).strip()
     return Task(
         id=_task_id(path, fields),
         status=fields.get("status", ""),
@@ -550,6 +643,7 @@ def parse_task_note(path: Path) -> Task:
         escalations=int(escalations_raw) if escalations_raw.isdigit() else 0,
         needs_user=_unquote(fields.get("needs_user", "")).strip().lower() == "true",
         blocked_reason=_unquote(fields.get("blocked_reason", "")) or None,
+        relaunches=int(relaunches_raw) if relaunches_raw.isdigit() else 0,
     )
 
 
@@ -574,6 +668,66 @@ def ready_tasks(tasks_dir: Path) -> list[Task]:
         if deps_ok and gates_ok:
             ready.append(task)
     return ready
+
+
+def default_builder_alive(task: Task, argvs: list[list[str]] | None = None) -> bool:
+    if argvs is None:
+        argvs = _proc_cmdlines(Path("/proc"))
+    for argv in argvs:
+        if _is_build_argv(argv) and _argv_mentions_task(argv, task.id):
+            return True
+    return False
+
+
+def _proc_cmdlines(proc_root: Path) -> list[list[str]]:
+    argvs = []
+    try:
+        entries = list(proc_root.iterdir())
+    except OSError:
+        return argvs
+    for entry in entries:
+        if not entry.name.isdigit():
+            continue
+        try:
+            raw = (entry / "cmdline").read_bytes()
+        except OSError:
+            continue
+        argv = [part.decode(errors="replace") for part in raw.split(b"\0") if part]
+        if argv:
+            argvs.append(argv)
+    return argvs
+
+
+def _is_build_argv(argv: list[str]) -> bool:
+    for i, part in enumerate(argv):
+        if part == "bin/build" or part.endswith("/bin/build"):
+            return True
+        if part == "build" and i > 0 and Path(argv[i - 1]).name.startswith("python"):
+            return True
+    return False
+
+
+def _worktree_has_task_id(value: str, task_id: str) -> bool:
+    return (
+        re.search(re.escape(task_id) + r"(?![A-Za-z0-9]|-\d)", value) is not None
+    )
+
+
+def _argv_mentions_task(argv: list[str], task_id: str) -> bool:
+    for i, part in enumerate(argv):
+        if part == "--task" and i + 1 < len(argv) and argv[i + 1] == task_id:
+            return True
+        if part == f"--task={task_id}":
+            return True
+        if part == "--worktree" and i + 1 < len(argv) and _worktree_has_task_id(
+            argv[i + 1], task_id
+        ):
+            return True
+        if part.startswith("--worktree=") and _worktree_has_task_id(
+            part.removeprefix("--worktree="), task_id
+        ):
+            return True
+    return False
 
 
 class RealClock:

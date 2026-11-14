@@ -22,12 +22,14 @@ class FakeRunner:
         self.results = list(results or [])
         self.gate = gate
         self._lock = threading.Lock()
+        self._gate_lock = threading.Lock()
 
     def run(self, cmd, cwd, env=None, timeout=None):
         with self._lock:
             self.calls.append((list(cmd), str(cwd), env, timeout))
         if self.gate is not None:
-            self.gate()
+            with self._gate_lock:
+                self.gate()
         with self._lock:
             if self.results:
                 return self.results.pop(0)

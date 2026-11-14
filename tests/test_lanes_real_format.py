@@ -2,7 +2,13 @@ import json
 
 import pytest
 
-from compendium.lanes import RunResult, _update_note, parse_task_note, ready_tasks
+from compendium.lanes import (
+    RunResult,
+    _update_note,
+    apply_decision,
+    parse_task_note,
+    ready_tasks,
+)
 from fakes import FakeClock, FakeRunner, make_driver
 from test_lanes_driver import make_lanes
 
@@ -221,6 +227,60 @@ def test_update_note_new_keys_reparse_from_frontmatter(tmp_path, data_root, blan
     assert parsed.escalations == 1
     assert parsed.needs_user is True
     assert parsed.blocked_reason == "HARD: gate FAIL"
+
+
+def _frontmatter_of(path):
+    lines = path.read_text().splitlines()
+    closing = lines.index("---", 1)
+    return lines[: closing + 1]
+
+
+@pytest.mark.parametrize("blank_line", [False, True])
+def test_lane_exit_hard_block_adds_keys_once_without_preexisting_line(
+    tmp_path, data_root, blank_line
+):
+    tasks = tmp_path / "tasks"
+    tasks.mkdir()
+    path = write_real_note(tasks, "C-10-lane-exit.md", blank_line=blank_line)
+    task = parse_task_note(path)
+    _update_note(task, "doing", relaunches=1)
+    fresh = parse_task_note(path)
+    _update_note(
+        fresh,
+        "blocked",
+        needs_user=True,
+        blocked_reason="HARD: lane keeps exiting mid-Task",
+    )
+    frontmatter = _frontmatter_of(path)
+    assert frontmatter.count('blocked_reason: "HARD: lane keeps exiting mid-Task"') == 1
+    assert frontmatter.count("needs_user: true") == 1
+    assert frontmatter.count("lane_relaunches: 1") == 1
+    assert not any(line.startswith("escalations:") for line in frontmatter)
+    parsed = parse_task_note(path)
+    assert parsed.status == "blocked"
+    assert parsed.blocked_reason == "HARD: lane keeps exiting mid-Task"
+    assert parsed.needs_user is True
+    assert parsed.relaunches == 1
+
+
+@pytest.mark.parametrize("blank_line", [False, True])
+def test_apply_decision_park_adds_keys_once_without_preexisting_line(
+    tmp_path, data_root, blank_line
+):
+    tasks = tmp_path / "tasks"
+    tasks.mkdir()
+    path = write_real_note(tasks, "C-11-park.md", blank_line=blank_line)
+    task = parse_task_note(path)
+    apply_decision(task, "park")
+    frontmatter = _frontmatter_of(path)
+    assert frontmatter.count('blocked_reason: "HARD: Opus decided park"') == 1
+    assert frontmatter.count("needs_user: true") == 1
+    assert not any(line.startswith("escalations:") for line in frontmatter)
+    assert not any(line.startswith("lane_relaunches:") for line in frontmatter)
+    parsed = parse_task_note(path)
+    assert parsed.status == "blocked"
+    assert parsed.blocked_reason == "HARD: Opus decided park"
+    assert parsed.needs_user is True
 
 
 @pytest.mark.parametrize("blank_line", [False, True])
