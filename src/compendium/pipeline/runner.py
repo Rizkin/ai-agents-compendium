@@ -4,6 +4,7 @@ gate writer."""
 from __future__ import annotations
 
 import json
+import uuid
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from datetime import UTC, datetime
 from pathlib import Path
@@ -46,13 +47,16 @@ class Runner:
         self.status_interval_s = status_interval_s
         self.last_status_write: float | None = None
         self.stopped = False
+        self.run_id = uuid.uuid4().hex
 
     def run(self) -> dict:
-        self.store.recover_unfinished()
+        self.store.register_run(self.run_id, self.stage)
+        self.store.recover_unfinished(self.stage)
         executor = ThreadPoolExecutor(max_workers=self.pool.config.workers)
         futures = []
         try:
             while True:
+                self.store.heartbeat_run(self.run_id)
                 if self._stop_requested():
                     self.stopped = True
                     break
@@ -66,7 +70,9 @@ class Runner:
                     self._wait_for_a_route()
                     self._write_status_if_due()
                     continue
-                job = self.store.claim_next(self.stage, self.sample_only)
+                job = self.store.claim_next(
+                    self.stage, self.sample_only, owner=self.run_id
+                )
                 if job is None:
                     if futures:
                         self._wait_for_work(futures)
@@ -81,6 +87,7 @@ class Runner:
                 future.result()
         finally:
             executor.shutdown()
+            self.store.release_run(self.run_id)
         if not self.stopped:
             self._write_gate()
         self._write_status_if_due(force=True)

@@ -559,8 +559,8 @@ class BlockingRouteRunner:
 def test_second_runner_does_not_requeue_a_live_runners_job(tmp_path, monkeypatch):
     monkeypatch.setenv("COMPENDIUM_DATA", str(tmp_path / "data"))
     clock = FakeClock()
-    routes = make_routes(tmp_path, worker_names=("haiku", "glm"))
-    pool_cfg = make_pool_config(tmp_path, worker_routes=("haiku", "glm"))
+    routes = make_routes(tmp_path, worker_names=("haiku",))
+    pool_cfg = make_pool_config(tmp_path, worker_routes=("haiku",), max_concurrency=1)
     store = make_store(tmp_path)
     live_key = store.enqueue(stage="s1", job_type="synth", prompt_version="v1",
                              prompt="@OK@ live runner job", inputs={"n": 1})
@@ -584,6 +584,7 @@ def test_second_runner_does_not_requeue_a_live_runners_job(tmp_path, monkeypatch
     assert store.state(live_key) == "running"
 
     runner_b = BlockingRouteRunner(clock, threading.Event())
+    runner_b.release.set()
     exit_code = main(argv, clock=clock, route_runner=runner_b)
     assert exit_code == 0
 
@@ -606,7 +607,7 @@ def test_recovery_is_scoped_to_the_started_stage(tmp_path, monkeypatch):
     s1_key = store.enqueue(stage="s1", job_type="synth", prompt_version="v1",
                            prompt="@OK@ s1 job", inputs={"n": 1})
     s2_key = store.enqueue(stage="s2", job_type="synth", prompt_version="v1",
-                           prompt="@OK@ s2 job", inputs={"n": 1})
+                           prompt="@OK@ s2 job", inputs={"stage": "s2"})
     for key in (s1_key, s2_key):
         store._conn.execute(
             "UPDATE jobs SET state = 'running', owner = 'dead-run' WHERE key = ?",

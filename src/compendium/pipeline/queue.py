@@ -5,11 +5,14 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import sqlite3
 import threading
 from dataclasses import dataclass
 
 STATES = ("queued", "running", "done", "retry", "escalated", "unresolved")
+
+LEASE_S = 1800.0
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS jobs (
@@ -21,6 +24,7 @@ CREATE TABLE IF NOT EXISTS jobs (
   prompt TEXT NOT NULL,
   sample INTEGER NOT NULL DEFAULT 0,
   state TEXT NOT NULL DEFAULT 'queued',
+  owner TEXT,
   route TEXT,
   attempts INTEGER NOT NULL DEFAULT 0,
   escalations INTEGER NOT NULL DEFAULT 0,
@@ -35,6 +39,12 @@ CREATE TABLE IF NOT EXISTS route_state (
   name TEXT PRIMARY KEY,
   paused_until REAL NOT NULL DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS runs (
+  run_id TEXT PRIMARY KEY,
+  stage TEXT NOT NULL,
+  heartbeat REAL NOT NULL,
+  pid INTEGER NOT NULL
+);
 """
 
 
@@ -45,6 +55,18 @@ def stable_json(value) -> str:
 def job_key(job_type: str, prompt_version: str, inputs) -> str:
     payload = f"{job_type}\x1f{prompt_version}\x1f{stable_json(inputs)}"
     return hashlib.sha256(payload.encode()).hexdigest()
+
+
+def _pid_alive(pid) -> bool:
+    if pid is None:
+        return False
+    try:
+        os.kill(int(pid), 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
 
 
 @dataclass
@@ -82,6 +104,9 @@ class JobStore:
         self._conn = sqlite3.connect(str(path), check_same_thread=False)
         self._conn.execute("PRAGMA journal_mode=WAL")
         self._conn.executescript(_SCHEMA)
+        columns = {row[1] for row in self._conn.execute("PRAGMA table_info(jobs)")}
+        if "owner" not in columns:
+            self._conn.execute("ALTER TABLE jobs ADD COLUMN owner TEXT")
         self._conn.commit()
 
     def enqueue(self, stage, job_type, prompt_version, prompt, inputs, sample=False) -> str:
@@ -105,16 +130,68 @@ class JobStore:
             self._conn.commit()
         return key
 
-    def recover_unfinished(self) -> int:
+    def register_run(self, run_id: str, stage: str) -> None:
         with self._lock:
-            changed = self._conn.execute(
-                "UPDATE jobs SET state = 'queued' "
-                "WHERE state IN ('running', 'retry', 'escalated')"
-            ).rowcount
+            self._conn.execute(
+                "INSERT OR REPLACE INTO runs (run_id, stage, heartbeat, pid) "
+                "VALUES (?, ?, ?, ?)",
+                (run_id, stage, self.clock.now(), os.getpid()),
+            )
+            self._conn.commit()
+
+    def heartbeat_run(self, run_id: str) -> None:
+        with self._lock:
+            self._conn.execute(
+                "UPDATE runs SET heartbeat = ? WHERE run_id = ?",
+                (self.clock.now(), run_id),
+            )
+            self._conn.commit()
+
+    def release_run(self, run_id: str) -> None:
+        with self._lock:
+            self._conn.execute(
+                "UPDATE runs SET heartbeat = 0 WHERE run_id = ?", (run_id,)
+            )
+            self._conn.commit()
+
+    def recover_unfinished(self, stage: str, lease_s: float = LEASE_S) -> int:
+        now = self.clock.now()
+        cutoff = now - lease_s
+        with self._lock:
+            owners = [
+                row[0]
+                for row in self._conn.execute(
+                    "SELECT DISTINCT owner FROM jobs "
+                    "WHERE stage = ? AND state IN ('running', 'retry', 'escalated') "
+                    "AND owner IS NOT NULL",
+                    (stage,),
+                ).fetchall()
+            ]
+            dead = []
+            for owner in owners:
+                row = self._conn.execute(
+                    "SELECT pid, heartbeat FROM runs WHERE run_id = ?", (owner,)
+                ).fetchone()
+                if row is None:
+                    dead.append(owner)
+                    continue
+                pid, heartbeat = row
+                if heartbeat < cutoff or not _pid_alive(pid):
+                    dead.append(owner)
+            query = (
+                "UPDATE jobs SET state = 'queued', owner = NULL "
+                "WHERE stage = ? AND state IN ('running', 'retry', 'escalated') "
+                "AND (owner IS NULL"
+            )
+            params = [stage]
+            if dead:
+                query += " OR owner IN (%s)" % ",".join("?" * len(dead))
+                params += dead
+            changed = self._conn.execute(query + ")", params).rowcount
             self._conn.commit()
             return changed
 
-    def claim_next(self, stage: str, sample_only: bool = False) -> Job | None:
+    def claim_next(self, stage: str, sample_only: bool = False, owner=None) -> Job | None:
         with self._lock:
             row = self._conn.execute(
                 f"SELECT {_JOB_COLUMNS} FROM jobs "
@@ -125,8 +202,9 @@ class JobStore:
             if row is None:
                 return None
             self._conn.execute(
-                "UPDATE jobs SET state = 'running', started_at = ? WHERE key = ?",
-                (self.clock.now(), row[0]),
+                "UPDATE jobs SET state = 'running', started_at = ?, owner = ? "
+                "WHERE key = ?",
+                (self.clock.now(), owner, row[0]),
             )
             self._conn.commit()
             return _row_to_job(row)
