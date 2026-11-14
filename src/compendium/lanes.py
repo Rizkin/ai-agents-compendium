@@ -348,7 +348,14 @@ class LaneDriver:
         lines.append(f"effect: {effect}")
         if hard:
             lines.append("hard: true")
-        (escalations / f"{task.id}.md").write_text("\n".join(lines) + "\n")
+        path = escalations / f"{task.id}.md"
+        records = len(_RECORD_RE.findall(path.read_text())) if path.exists() else 0
+        record = "\n".join([f"record: {records + 1}", *lines])
+        if path.exists():
+            previous = path.read_text().rstrip("\n")
+            path.write_text(f"{previous}\n\n---\n\n{record}\n")
+        else:
+            path.write_text(record + "\n")
 
 
 DECISIONS = ("retry", "re-tier", "split", "re-spec", "park")
@@ -357,6 +364,7 @@ STOP_FLAG = "_stop"
 STATUS_FILE = "_status.md"
 OPPOSITE_TIER = {2: 3, 3: 2}
 USAGE_LIMIT_RE = re.compile(r"usage limit", re.IGNORECASE)
+_RECORD_RE = re.compile(r"(?m)^record: \d+$")
 TASK_ID_RE = re.compile(r"^[A-Za-z]+-\d+")
 RESET_TIME_RE = re.compile(r"resets?\s+(?:at\s+)?(\d{1,2}):(\d{2})", re.IGNORECASE)
 ENV_ALLOWLIST = ("PATH", "HOME", "TERM", "LANG", "USER", "COMPENDIUM_DATA")

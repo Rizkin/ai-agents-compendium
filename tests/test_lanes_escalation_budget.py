@@ -293,6 +293,29 @@ def test_budget_enforced_end_to_end_with_blank_line_note(vault, blank_line):
     assert task.blocked_reason == "HARD: failed again after its one Opus decision"
 
 
+def test_second_failure_appends_record_instead_of_overwriting(vault):
+    tmp_path, tasks, lanes_root = budget_task(vault)
+    runner = FakeRunner(
+        results=[
+            RunResult(returncode=1),
+            RunResult(stdout="DECISION: retry"),
+            RunResult(returncode=1),
+        ]
+    )
+    driver = make_driver(tmp_path, tasks, lanes_root, runner, FakeClock())
+    driver.tick()
+    driver.drain()
+    driver.tick()
+    driver.drain()
+    content = (tmp_path / "escalations" / "C-01.md").read_text()
+    assert "record: 1" in content
+    assert "record: 2" in content
+    assert "\n---\n" in content
+    assert content.count("lane failed") == 2
+    assert content.count("decision: retry") == 1
+    assert "budget spent" in content
+
+
 def test_gate_fail_at_budget_hard_blocks_without_opus(vault, data_root):
     tmp_path, tasks, lanes_root = vault
     write_task(
