@@ -163,9 +163,9 @@ class LaneDriver:
         lines += [f"refused: {r}" for r in self.refusals.values()]
         lines += list(self.stalled.values())
         needs = [
-            f"- {t.id}: {t.blocked_reason or 'needs user'}"
+            f"- {t.id}: {t.blocked_reason or 'needs_user set'}"
             for t in load_tasks(self.tasks_dir)
-            if t.needs_user and t.status == "blocked"
+            if t.needs_user
         ]
         if needs:
             lines.append("## Needs you")
@@ -295,6 +295,8 @@ class LaneDriver:
             'Reply with the first line exactly "DECISION: <word>" where <word> '
             "is one of: retry, re-tier, split, re-spec, park."
         )
+        counted = parse_task_note(task.path)
+        _update_note(counted, counted.status, escalations=counted.escalations + 1)
         try:
             reply = self.runner.run(
                 ["claude", "-p", "--model", "opus", prompt],
@@ -306,7 +308,6 @@ class LaneDriver:
             reply = RunResult(returncode=127, stderr=f"escalation failed: {exc}")
         decision = parse_decision(reply.stdout)
         counted = parse_task_note(task.path)
-        _update_note(counted, counted.status, escalations=counted.escalations + 1)
         effect = apply_decision(counted, decision)
         self._write_escalation(
             task,
