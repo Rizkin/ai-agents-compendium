@@ -23,6 +23,7 @@ from compendium.pipeline.validate import validate
 POLL_INTERVAL_S = 0.05
 PAUSE_WAIT_SLICE_S = 30.0
 DEFAULT_STATUS_INTERVAL_S = 300.0
+STATUS_WAKE_S = 0.25
 ESCALATION_SLOT_WAIT_S = 30.0
 
 
@@ -131,8 +132,9 @@ class Runner:
             futures.remove(future)
 
     def _wait_for_work(self, futures) -> None:
-        wait(futures, return_when=FIRST_COMPLETED)
+        wait(futures, return_when=FIRST_COMPLETED, timeout=STATUS_WAKE_S)
         self._reap(futures)
+        self._write_status_if_due()
 
     def _worker(self, job, route_name: str) -> None:
         errors = ()
