@@ -80,6 +80,7 @@ class Runner:
             futures.remove(future)
 
     def _worker(self, job, route_name: str) -> None:
+        errors = ()
         try:
             outcome = self.pool.call_route(route_name, job.prompt)
             if outcome.kind == "reply":

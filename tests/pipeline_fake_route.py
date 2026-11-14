@@ -33,19 +33,21 @@ def bump_concurrency():
     import fcntl
 
     fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o644)
-    with fcntl.flock(fd, fcntl.LOCK_EX):
-        state = json.loads(os.read(fd, 4096) or b'{"cur": 0, "max": 0}')
-        state["cur"] += 1
-        state["max"] = max(state["max"], state["cur"])
-        os.ftruncate(fd, 0)
-        os.pwrite(fd, json.dumps(state).encode(), 0)
+    fcntl.flock(fd, fcntl.LOCK_EX)
+    state = json.loads(os.pread(fd, 4096, 0) or b'{"cur": 0, "max": 0}')
+    state["cur"] += 1
+    state["max"] = max(state["max"], state["cur"])
+    os.ftruncate(fd, 0)
+    os.pwrite(fd, json.dumps(state).encode(), 0)
+    fcntl.flock(fd, fcntl.LOCK_UN)
     if sleep_s:
         time.sleep(sleep_s)
-    with fcntl.flock(fd, fcntl.LOCK_EX):
-        state = json.loads(os.read(fd, 4096))
-        state["cur"] -= 1
-        os.ftruncate(fd, 0)
-        os.pwrite(fd, json.dumps(state).encode(), 0)
+    fcntl.flock(fd, fcntl.LOCK_EX)
+    state = json.loads(os.pread(fd, 4096, 0))
+    state["cur"] -= 1
+    os.ftruncate(fd, 0)
+    os.pwrite(fd, json.dumps(state).encode(), 0)
+    fcntl.flock(fd, fcntl.LOCK_UN)
     os.close(fd)
 
 
@@ -56,10 +58,11 @@ def call_number():
     import fcntl
 
     fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o644)
-    with fcntl.flock(fd, fcntl.LOCK_EX):
-        n = int(os.read(fd, 64) or b"0") + 1
-        os.ftruncate(fd, 0)
-        os.pwrite(fd, str(n).encode(), 0)
+    fcntl.flock(fd, fcntl.LOCK_EX)
+    n = int(os.pread(fd, 64, 0) or b"0") + 1
+    os.ftruncate(fd, 0)
+    os.pwrite(fd, str(n).encode(), 0)
+    fcntl.flock(fd, fcntl.LOCK_UN)
     os.close(fd)
     return n
 

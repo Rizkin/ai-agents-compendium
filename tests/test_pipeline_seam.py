@@ -1,6 +1,7 @@
 """C-13 seam tests: the `compendium run` CLI against the fake route in
 tests/pipeline_fake_route.py. Synthetic fixtures only."""
 
+import itertools
 import json
 import subprocess
 import sys
@@ -197,6 +198,57 @@ def test_prompt_over_128kb_reaches_fake_through_stdin(tmp_path, monkeypatch):
     for record in read_argv_records(tmp_path):
         for part in record["argv"]:
             assert padding not in part
+
+
+def test_per_route_concurrency_never_exceeds_limit(tmp_path, monkeypatch):
+    monkeypatch.setenv("COMPENDIUM_DATA", str(tmp_path / "data"))
+    monkeypatch.setenv("FAKE_ROUTE_RECORD", str(tmp_path / "argv.jsonl"))
+    monkeypatch.setenv("FAKE_CONCURRENCY_FILE", str(tmp_path / "concurrency.json"))
+    monkeypatch.setenv("FAKE_SLEEP_S", "0.2")
+    routes = make_routes(tmp_path)
+    pool_cfg = make_pool_config(tmp_path, max_concurrency=2)
+    store = make_store(tmp_path)
+    for n in range(8):
+        store.enqueue(
+            stage="s1",
+            job_type="synth",
+            prompt_version="v1",
+            prompt=f"@OK@ synthetic job {n}",
+            inputs={"n": n},
+        )
+    from compendium.pipeline.cli import main
+
+    assert main(["run", "--stage", "s1", "--routes", str(routes),
+                 "--pool-config", str(pool_cfg)]) == 0
+    assert store.counts("s1")["done"] == 8
+    state = json.loads((tmp_path / "concurrency.json").read_text())
+    assert state["max"] == 2
+
+
+def test_token_bucket_spaces_calls(tmp_path, monkeypatch):
+    monkeypatch.setenv("COMPENDIUM_DATA", str(tmp_path / "data"))
+    monkeypatch.setenv("FAKE_ROUTE_RECORD", str(tmp_path / "argv.jsonl"))
+    routes = make_routes(tmp_path)
+    pool_cfg = make_pool_config(tmp_path, token_rate=2.0, burst=1)
+    store = make_store(tmp_path)
+    for n in range(4):
+        store.enqueue(
+            stage="s1",
+            job_type="synth",
+            prompt_version="v1",
+            prompt=f"@OK@ synthetic job {n}",
+            inputs={"n": n},
+        )
+    from compendium.pipeline.cli import main
+
+    assert main(["run", "--stage", "s1", "--routes", str(routes),
+                 "--pool-config", str(pool_cfg)]) == 0
+    records = read_argv_records(tmp_path)
+    assert len(records) == 4
+    stamps = sorted(record["t"] for record in records)
+    gaps = [b - a for a, b in itertools.pairwise(stamps)]
+    assert min(gaps) >= 0.45
+    assert stamps[-1] - stamps[0] >= 1.4
 
 
 def test_killed_run_resumes_without_loss_or_double_run(tmp_path, monkeypatch):
