@@ -129,6 +129,17 @@ def _has_cycle(graph: dict[str, list[str]]) -> bool:
 
 def _validate_card(model: CardOutput, context: ValidationContext) -> list[Failure]:
     failures: list[Failure] = []
+    supplied_ids = set(context.region_texts)
+    if supplied_ids:
+        present_ids = {region.region_id for region in model.regions}
+        for region_id in sorted(supplied_ids - present_ids):
+            failures.append(
+                Failure(
+                    "region_missing",
+                    f"regions.{region_id}",
+                    "a supplied region is absent from the output",
+                )
+            )
     for region in model.regions:
         text = context.region_texts.get(region.region_id, "")
         total = len(region.key_claims)
@@ -245,12 +256,30 @@ def _validate_overlap(model: OverlapOutput, context: ValidationContext) -> list[
 
 def _validate_delta(model: DeltaOutput, context: ValidationContext) -> list[Failure]:
     failures: list[Failure] = []
-    present = {entry.claim_id for entry in model.entries}
+    counts = Counter(entry.claim_id for entry in model.entries)
+    expected = set(context.uncovered_claim_ids)
     for claim_id in context.uncovered_claim_ids:
-        if claim_id not in present:
+        if counts.get(claim_id, 0) == 0:
             failures.append(
                 Failure("claim_missing", "entries", "an uncovered claim has no delta entry")
             )
+    for claim_id, count in counts.items():
+        if count > 1:
+            failures.append(
+                Failure(
+                    "entry_duplicate",
+                    f"entries.{claim_id}",
+                    "a claim has more than one delta entry",
+                )
+            )
+    for claim_id in sorted(counts.keys() - expected):
+        failures.append(
+            Failure(
+                "claim_unknown",
+                f"entries.{claim_id}",
+                "a delta entry names a claim outside the uncovered set",
+            )
+        )
     for entry in model.entries:
         text = context.page_texts.get(f"{entry.book}:{entry.page}", "")
         if not _is_found(entry.anchor, text):
@@ -300,6 +329,16 @@ def _validate_triage(model: TriageOutput, context: ValidationContext) -> list[Fa
         if count > 1:
             failures.append(
                 Failure("url_duplicate", f"urls.{url}", "a triage url has more than one row")
+            )
+    known_urls = set(context.urls)
+    for row in model.urls:
+        if row.url not in known_urls:
+            failures.append(
+                Failure(
+                    "url_unknown",
+                    f"urls.{row.url}",
+                    "a triage url is not in the candidate set",
+                )
             )
     known_topics = set(context.topic_ids)
     for row in model.urls:
@@ -416,6 +455,18 @@ def _validate_runbook(model: RunbookOutput, context: ValidationContext) -> list[
 def _validate_tree(model: TreeOutput, context: ValidationContext) -> list[Failure]:
     failures: list[Failure] = []
     known_runbooks = set(context.runbook_ids)
+    node_ids = {node.id for node in model.nodes}
+    for node in model.nodes:
+        for branch in ("yes", "no"):
+            target = getattr(node, branch)
+            if target is not None and target not in node_ids:
+                failures.append(
+                    Failure(
+                        "unknown_branch_target",
+                        f"nodes.{node.id}.{branch}",
+                        "a branch target is not a known node",
+                    )
+                )
     for node in model.nodes:
         if node.yes is None and node.no is None and node.runbook_id not in known_runbooks:
             failures.append(

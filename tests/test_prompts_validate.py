@@ -324,3 +324,76 @@ def test_render_prompt_fills_placeholders():
     rendered = render_prompt(JobType.CARD, regions_text="SYNTHETIC_PLACEHOLDER_VALUE")
     assert "{{regions_text}}" not in rendered
     assert "SYNTHETIC_PLACEHOLDER_VALUE" in rendered
+
+
+def test_render_prompt_does_not_reexpand_inserted_placeholders():
+    regions_text = "Synthetic region text mentioning {{tag_vocabulary}} inline."
+    forward = render_prompt(
+        JobType.CARD, regions_text=regions_text, tag_vocabulary="retries, backoff"
+    )
+    reverse = render_prompt(
+        JobType.CARD, tag_vocabulary="retries, backoff", regions_text=regions_text
+    )
+    assert forward == reverse
+    assert forward.count("{{tag_vocabulary}}") == 1
+    assert regions_text in forward
+
+
+def test_triage_output_url_missing_from_context_fails():
+    output = fixture("triage", "good")
+    output["urls"].append(
+        {
+            "url": "https://example.com/extra",
+            "label": "maybe",
+            "topic_ids": [],
+            "fetch": None,
+            "fetch_reason": None,
+        }
+    )
+    result = validate(JobType.TRIAGE, output, context_for("triage"))
+    assert not result.ok
+    assert "url_unknown" in {failure.code for failure in result.failures}
+
+
+def test_delta_duplicate_entry_fails():
+    output = fixture("delta", "good")
+    output["entries"].append(dict(output["entries"][0]))
+    result = validate(JobType.DELTA, output, context_for("delta"))
+    assert not result.ok
+    assert "entry_duplicate" in {failure.code for failure in result.failures}
+
+
+def test_delta_unknown_claim_id_fails():
+    output = fixture("delta", "good")
+    entry = dict(output["entries"][0])
+    entry["claim_id"] = "claim-z"
+    output["entries"].append(entry)
+    result = validate(JobType.DELTA, output, context_for("delta"))
+    assert not result.ok
+    assert "claim_unknown" in {failure.code for failure in result.failures}
+
+
+def test_tree_unknown_branch_targets_fail():
+    output = fixture("tree", "good")
+    output["nodes"][1]["yes"] = "missing-node"
+    output["nodes"][1]["no"] = "also-missing"
+    result = validate(JobType.TREE, output, context_for("tree"))
+    assert not result.ok
+    assert "unknown_branch_target" in {failure.code for failure in result.failures}
+
+
+def test_card_empty_regions_with_supplied_region_texts_fails():
+    result = validate(JobType.CARD, {"regions": []}, context_for("card"))
+    assert not result.ok
+    assert "region_missing" in {failure.code for failure in result.failures}
+
+
+def test_card_uncovered_supplied_region_fails():
+    output = fixture("card", "good")
+    context = context_for("card")
+    region_texts = dict(context.region_texts)
+    region_texts["retry-alt"] = "Synthetic text for an extra fictional region."
+    supplied = ValidationContext(region_texts=region_texts, tag_vocabulary=context.tag_vocabulary)
+    result = validate(JobType.CARD, output, supplied)
+    assert not result.ok
+    assert "region_missing" in {failure.code for failure in result.failures}
