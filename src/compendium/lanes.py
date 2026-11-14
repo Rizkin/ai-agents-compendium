@@ -181,9 +181,19 @@ class LaneDriver:
         self.lanes[n] = _LaneRun(task, future)
 
     def child_env(self) -> dict:
-        env = dict(os.environ)
+        env = {}
+        source = os.environ
+        for key in ENV_ALLOWLIST:
+            if key in source:
+                env[key] = source[key]
+        for key, value in source.items():
+            if key.startswith("XDG_") or key in GIT_IDENTITY_VARS:
+                env[key] = value
         if self.nvm_bin:
             env["PATH"] = f"{self.nvm_bin}:{env.get('PATH', '')}"
+        for key in list(env):
+            if key in FORBIDDEN_ENV or key.startswith(FORBIDDEN_ENV_PREFIXES) or SECRET_SUFFIX_RE.search(key):
+                del env[key]
         return env
 
     def _reap(self) -> None:
@@ -266,6 +276,16 @@ STATUS_FILE = "_status.md"
 OPPOSITE_TIER = {2: 3, 3: 2}
 USAGE_LIMIT_RE = re.compile(r"usage limit", re.IGNORECASE)
 RESET_TIME_RE = re.compile(r"resets?\s+(?:at\s+)?(\d{1,2}):(\d{2})", re.IGNORECASE)
+ENV_ALLOWLIST = ("PATH", "HOME", "TERM", "LANG", "USER", "COMPENDIUM_DATA")
+GIT_IDENTITY_VARS = (
+    "GIT_AUTHOR_NAME",
+    "GIT_AUTHOR_EMAIL",
+    "GIT_COMMITTER_NAME",
+    "GIT_COMMITTER_EMAIL",
+)
+FORBIDDEN_ENV = {"OPENAI_API_KEY", "OPENROUTER_API_KEY", "ANTHROPIC_API_KEY"}
+FORBIDDEN_ENV_PREFIXES = ("ANTHROPIC_", "ZAI_")
+SECRET_SUFFIX_RE = re.compile(r"_(KEY|TOKEN|SECRET)\Z")
 
 
 def parse_reset_time(text: str, now: float) -> float | None:
