@@ -2,7 +2,7 @@
 
 ## Glossary
 
-- **route**: one way to send a prompt to a model — a CLI command (argv), a model name, a credential mode, and the flags and env it needs; defined as one table in `config/routes.toml` and addressed by name (`glm`, `opencode`, `command-code`, `astra`, `opus`, `haiku`).
+- **route**: one way to send a prompt to a model — a CLI command (argv), a model name, a credential mode, and the flags and env it needs; defined as one table in `config/routes.toml` and addressed by name (`glm`, `opencode`, `astra`, `opus`, `haiku`).
 - **zero-shot JSON job**: one prompt with no examples, asking for a small JSON object back; used by the probe to check a route end-to-end with a single call.
 - **subscription-billed**: a route that runs on a plan login (for example a ChatGPT or Claude plan session), so each call costs plan quota, not pay-per-token API spend; pay-per-token spend stays at zero.
 
