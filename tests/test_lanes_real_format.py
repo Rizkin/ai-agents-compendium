@@ -1,7 +1,3 @@
-"""Real vault Task note format (synthetic copy): filename ids, bracket
-blocked_by lists, quoted data_gate, wikilink values, round-trip updates."""
-
-
 import json
 
 from compendium.lanes import RunResult, _update_note, parse_task_note, ready_tasks

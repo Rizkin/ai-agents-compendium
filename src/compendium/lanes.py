@@ -98,6 +98,7 @@ class LaneDriver:
         self.executor = ThreadPoolExecutor(max_workers=max_lanes)
         self.lanes: dict[int, object] = {}
         self.refusals: dict[str, str] = {}
+        self.stalled: dict[str, str] = {}
         self.paused_until: float | None = None
         self.usage_limit_hit = False
         self.stopped = False
@@ -127,6 +128,8 @@ class LaneDriver:
             for task in ready_tasks(self.tasks_dir):
                 if task.id in active_ids:
                     continue
+                if task.id in self.stalled:
+                    continue
                 if len(self.lanes) >= self.max_concurrent():
                     break
                 if task.tier not in self.tier_caps:
@@ -153,6 +156,7 @@ class LaneDriver:
         for n, lane in sorted(self.lanes.items()):
             lines.append(f"lane{n}: {lane.task.id} (tier {lane.task.tier}) running")
         lines += [f"refused: {r}" for r in self.refusals.values()]
+        lines += list(self.stalled.values())
         return lines
 
     def _write_status_if_due(self) -> None:
@@ -184,7 +188,6 @@ class LaneDriver:
         if not self.lane_dir(n).is_dir():
             self.refusals[task.id] = f"{task.id}: lane clone missing: {self.lane_dir(n)}"
             return
-        _update_note(task, "doing")
         future = self.executor.submit(
             self.runner.run,
             lane_command(task.id),
@@ -223,11 +226,12 @@ class LaneDriver:
         if result.returncode != 0 and USAGE_LIMIT_RE.search(combined):
             reset = parse_reset_time(combined, self.clock.now())
             if reset is not None:
-                _update_note(task, "todo")
                 self.paused_until = reset
                 self.usage_limit_hit = True
                 return
         if result.returncode == 0 and not result.timed_out:
+            if parse_task_note(task.path).status == "todo":
+                self.stalled[task.id] = f"{task.id}: exited without status change"
             return
         issue = "timed out" if result.timed_out else "lane failed"
         session_log = (result.stdout + "\n" + result.stderr).strip()[-4000:]

@@ -34,20 +34,39 @@ def test_launch_command_shape_and_lane_assignment(vault):
     assert env["PATH"].startswith("/opt/nvm/bin:")
 
 
-def test_launch_sets_note_status_doing(vault):
+def test_launch_does_not_write_task_note(vault):
     tmp_path, tasks, lanes_root = vault
-    write_task(tasks, "C-07", tier=2)
+    path = write_task(tasks, "C-07", tier=2)
     make_lanes(tmp_path, 5)
     release = threading.Event()
     runner = FakeRunner(gate=lambda: release.wait(5))
     driver = make_driver(tmp_path, tasks, lanes_root, runner, FakeClock())
+    before = path.read_bytes()
     driver.tick()
-    assert "status: doing" in (tasks / "C-07.md").read_text()
+    assert path.read_bytes() == before
     release.set()
     driver.drain()
 
 
-def test_rc0_exit_with_doing_note_not_relaunched(vault):
+def test_rc0_exit_with_todo_note_launched_once_with_status_line(vault):
+    tmp_path, tasks, lanes_root = vault
+    write_task(tasks, "C-07", tier=2)
+    make_lanes(tmp_path, 5)
+    clock = FakeClock()
+    runner = FakeRunner()
+    driver = make_driver(tmp_path, tasks, lanes_root, runner, clock)
+    driver.tick()
+    driver.drain()
+    driver.tick()
+    clock.t += 301
+    driver.tick()
+    driver.drain()
+    assert len(runner.calls) == 1
+    content = (tmp_path / "lanes" / "_status.md").read_text()
+    assert "C-07: exited without status change" in content
+
+
+def test_new_driver_run_relaunches_todo_note_after_rc0_exit(vault):
     tmp_path, tasks, lanes_root = vault
     write_task(tasks, "C-07", tier=2)
     make_lanes(tmp_path, 5)
@@ -55,10 +74,11 @@ def test_rc0_exit_with_doing_note_not_relaunched(vault):
     driver = make_driver(tmp_path, tasks, lanes_root, runner, FakeClock())
     driver.tick()
     driver.drain()
-    driver.tick()
-    driver.drain()
-    assert len(runner.calls) == 1
-    assert "status: doing" in (tasks / "C-07.md").read_text()
+    restarted = make_driver(tmp_path, tasks, lanes_root, runner, FakeClock())
+    restarted.tick()
+    restarted.drain()
+    assert len(runner.calls) == 2
+    assert runner.calls[1][0][-1] == "/forge next ai-agents-compendium C-07"
 
 
 def test_running_task_not_relaunched_on_next_tick(vault):
