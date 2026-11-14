@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 ENV_DATA = "COMPENDIUM_DATA"
+ENV_VAULT = "COMPENDIUM_VAULT"
 
 
 @dataclass(frozen=True)
@@ -25,6 +26,12 @@ def data_root() -> Path:
 
 def gate_path(task_id: str) -> Path:
     return data_root() / "gates" / f"{task_id}.json"
+
+
+def status_note_path() -> Path:
+    raw = os.environ.get(ENV_VAULT)
+    base = Path(raw).expanduser() if raw else data_root()
+    return base / "pipeline" / "_status.md"
 
 
 def _parse_gate(task_id: str) -> dict | None:

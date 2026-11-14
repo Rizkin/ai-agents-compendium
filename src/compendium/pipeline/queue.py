@@ -1,0 +1,213 @@
+"""Job queue (spec 4.3): SQLite store at COMPENDIUM_DATA/jobs.sqlite, job keys,
+one state field per job, crash recovery."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import sqlite3
+import threading
+from dataclasses import dataclass
+
+STATES = ("queued", "running", "done", "retry", "escalated", "unresolved")
+
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS jobs (
+  key TEXT PRIMARY KEY,
+  stage TEXT NOT NULL,
+  job_type TEXT NOT NULL,
+  prompt_version TEXT NOT NULL,
+  inputs TEXT NOT NULL,
+  prompt TEXT NOT NULL,
+  sample INTEGER NOT NULL DEFAULT 0,
+  state TEXT NOT NULL DEFAULT 'queued',
+  route TEXT,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  escalations INTEGER NOT NULL DEFAULT 0,
+  reprompts INTEGER NOT NULL DEFAULT 0,
+  errors TEXT NOT NULL DEFAULT '',
+  output TEXT,
+  created_at REAL NOT NULL,
+  started_at REAL,
+  finished_at REAL
+);
+CREATE TABLE IF NOT EXISTS route_state (
+  name TEXT PRIMARY KEY,
+  paused_until REAL NOT NULL DEFAULT 0
+);
+"""
+
+
+def stable_json(value) -> str:
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+
+
+def job_key(job_type: str, prompt_version: str, inputs) -> str:
+    payload = f"{job_type}\x1f{prompt_version}\x1f{stable_json(inputs)}"
+    return hashlib.sha256(payload.encode()).hexdigest()
+
+
+@dataclass
+class Job:
+    key: str
+    stage: str
+    job_type: str
+    prompt_version: str
+    prompt: str
+    attempts: int
+    reprompts: int
+
+
+_JOB_COLUMNS = (
+    "key, stage, job_type, prompt_version, prompt, attempts, reprompts, sample, state"
+)
+
+
+def _row_to_job(row) -> Job:
+    return Job(
+        key=row[0],
+        stage=row[1],
+        job_type=row[2],
+        prompt_version=row[3],
+        prompt=row[4],
+        attempts=row[5],
+        reprompts=row[6],
+    )
+
+
+class JobStore:
+    def __init__(self, path, clock):
+        self.clock = clock
+        self._lock = threading.Lock()
+        self._conn = sqlite3.connect(str(path), check_same_thread=False)
+        self._conn.execute("PRAGMA journal_mode=WAL")
+        self._conn.executescript(_SCHEMA)
+        self._conn.commit()
+
+    def enqueue(self, stage, job_type, prompt_version, prompt, inputs, sample=False) -> str:
+        key = job_key(job_type, prompt_version, inputs)
+        with self._lock:
+            self._conn.execute(
+                "INSERT OR IGNORE INTO jobs "
+                "(key, stage, job_type, prompt_version, inputs, prompt, sample, created_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    key,
+                    stage,
+                    job_type,
+                    prompt_version,
+                    stable_json(inputs),
+                    prompt,
+                    int(sample),
+                    self.clock.now(),
+                ),
+            )
+            self._conn.commit()
+        return key
+
+    def recover_running(self) -> int:
+        with self._lock:
+            changed = self._conn.execute(
+                "UPDATE jobs SET state = 'queued' WHERE state = 'running'"
+            ).rowcount
+            self._conn.commit()
+            return changed
+
+    def claim_next(self, stage: str, sample_only: bool = False) -> Job | None:
+        with self._lock:
+            row = self._conn.execute(
+                f"SELECT {_JOB_COLUMNS} FROM jobs "
+                "WHERE stage = ? AND state = 'queued' AND (? = 0 OR sample = 1) "
+                "ORDER BY created_at, rowid LIMIT 1",
+                (stage, int(sample_only)),
+            ).fetchone()
+            if row is None:
+                return None
+            self._conn.execute(
+                "UPDATE jobs SET state = 'running', started_at = ? WHERE key = ?",
+                (self.clock.now(), row[0]),
+            )
+            self._conn.commit()
+            return _row_to_job(row)
+
+    def finish(self, key: str, route: str, output: dict) -> None:
+        with self._lock:
+            self._conn.execute(
+                "UPDATE jobs SET state = 'done', route = ?, output = ?, finished_at = ? "
+                "WHERE key = ?",
+                (route, stable_json(output), self.clock.now(), key),
+            )
+            self._conn.commit()
+
+    def has_queued(self, stage: str, sample_only: bool = False) -> bool:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT 1 FROM jobs WHERE stage = ? AND state = 'queued' "
+                "AND (? = 0 OR sample = 1) LIMIT 1",
+                (stage, int(sample_only)),
+            ).fetchone()
+            return row is not None
+
+    def record_failure(self, key: str, route: str, errors) -> None:
+        message = "; ".join(errors)
+        with self._lock:
+            self._conn.execute(
+                "UPDATE jobs SET state = 'retry', route = ?, "
+                "attempts = attempts + 1, errors = ? WHERE key = ?",
+                (route, message, key),
+            )
+            self._conn.commit()
+
+    def counts(self, stage: str | None = None) -> dict[str, int]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT state, COUNT(*) FROM jobs WHERE ? IS NULL OR stage = ? "
+                "GROUP BY state",
+                (stage, stage),
+            ).fetchall()
+        counted = {state: 0 for state in STATES}
+        for state, n in rows:
+            counted[state] = n
+        counted["total"] = sum(counted[state] for state in STATES)
+        return counted
+
+    def stages(self) -> list[str]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT DISTINCT stage FROM jobs ORDER BY stage"
+            ).fetchall()
+        return [row[0] for row in rows]
+
+    def eta_seconds(self, stage: str) -> float | None:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT AVG(finished_at - started_at) FROM jobs "
+                "WHERE stage = ? AND state = 'done' AND started_at IS NOT NULL",
+                (stage,),
+            ).fetchone()
+            remaining = self._conn.execute(
+                "SELECT COUNT(*) FROM jobs WHERE stage = ? AND state != 'done' "
+                "AND state != 'unresolved'",
+                (stage,),
+            ).fetchone()[0]
+        if row[0] is None:
+            return None
+        return row[0] * remaining
+
+    def active_pauses(self) -> list[str]:
+        now = self.clock.now()
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT name, paused_until FROM route_state WHERE paused_until > ?",
+                (now,),
+            ).fetchall()
+        return [f"{name} until {until:.0f}" for name, until in rows]
+
+    def set_route_pause(self, name: str, until: float) -> None:
+        with self._lock:
+            self._conn.execute(
+                "INSERT INTO route_state (name, paused_until) VALUES (?, ?) "
+                "ON CONFLICT(name) DO UPDATE SET paused_until = excluded.paused_until",
+                (name, until),
+            )
+            self._conn.commit()

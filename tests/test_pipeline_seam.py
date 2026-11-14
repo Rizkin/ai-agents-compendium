@@ -5,9 +5,8 @@ import json
 import sys
 from pathlib import Path
 
-from compendium.lanes import RealClock
-
 import pipeline_fixtures  # noqa: F401  registers the synthetic "synth" validator
+from compendium.lanes import RealClock
 from compendium.pipeline.queue import JobStore
 
 FAKE_ROUTE = Path(__file__).resolve().parent / "pipeline_fake_route.py"
@@ -55,7 +54,7 @@ def route_argv(name):
     return argv
 
 
-def make_routes(tmp_path, worker_names=("fake",), tools_off="true", sandbox='""'):
+def make_routes(tmp_path, worker_names=("haiku",), tools_off="true", sandbox='""'):
     blocks = []
     for name in [*worker_names, "opus"]:
         blocks.append(
@@ -71,7 +70,7 @@ def make_routes(tmp_path, worker_names=("fake",), tools_off="true", sandbox='""'
 
 def make_pool_config(
     tmp_path,
-    worker_routes=("fake",),
+    worker_routes=("haiku",),
     max_concurrency=2,
     token_rate=100.0,
     burst=100,

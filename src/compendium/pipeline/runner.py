@@ -1,0 +1,140 @@
+"""Runner (spec 4.3): the dispatch loop, the stop signal, the status note and the
+gate writer."""
+
+from __future__ import annotations
+
+import json
+from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime
+from pathlib import Path
+
+from compendium.config import gate_path
+from compendium.pipeline.validate import validate
+
+POLL_INTERVAL_S = 0.05
+DEFAULT_STATUS_INTERVAL_S = 300.0
+
+
+class Runner:
+    def __init__(
+        self,
+        store,
+        pool,
+        clock,
+        stage: str,
+        sample_only: bool = False,
+        stop_path: Path | None = None,
+        status_path: Path | None = None,
+        status_interval_s: float = DEFAULT_STATUS_INTERVAL_S,
+    ):
+        self.store = store
+        self.pool = pool
+        self.clock = clock
+        self.stage = stage
+        self.sample_only = sample_only
+        self.stop_path = stop_path
+        self.status_path = status_path
+        self.status_interval_s = status_interval_s
+        self.last_status_write: float | None = None
+        self.stopped = False
+
+    def run(self) -> dict:
+        self.store.recover_running()
+        executor = ThreadPoolExecutor(max_workers=self.pool.config.workers)
+        futures = []
+        try:
+            while True:
+                if self._stop_requested():
+                    self.stopped = True
+                    break
+                eligible = self.pool.eligible()
+                if not eligible:
+                    if not self.store.has_queued(self.stage, self.sample_only):
+                        break
+                    self.clock.sleep(POLL_INTERVAL_S)
+                    self._write_status_if_due()
+                    continue
+                job = self.store.claim_next(self.stage, self.sample_only)
+                if job is None:
+                    break
+                route = eligible[0]
+                self.pool.reserve_slot(route)
+                futures.append(executor.submit(self._worker, job, route))
+                self._reap(futures)
+                self._write_status_if_due()
+            for future in futures:
+                future.result()
+        finally:
+            executor.shutdown()
+        if not self.stopped:
+            self._write_gate()
+        self._write_status_if_due(force=True)
+        return {"stopped": self.stopped, "stage": self.stage}
+
+    def _stop_requested(self) -> bool:
+        return self.stop_path is not None and self.stop_path.exists()
+
+    def _reap(self, futures) -> None:
+        for future in [f for f in futures if f.done()]:
+            future.result()
+            futures.remove(future)
+
+    def _worker(self, job, route_name: str) -> None:
+        try:
+            outcome = self.pool.call_route(route_name, job.prompt)
+            if outcome.kind == "reply":
+                errors = validate(job.job_type, outcome.output)
+                if not errors:
+                    self.store.finish(job.key, route_name, outcome.output)
+                    return
+            self._handle_failure(job, route_name, errors or outcome.errors)
+        finally:
+            self.pool.release_slot(route_name)
+
+    def _handle_failure(self, job, route_name, errors) -> None:
+        self.store.record_failure(job.key, route_name, errors)
+
+    def _write_status_if_due(self, force: bool = False) -> None:
+        if self.status_path is None:
+            return
+        now = self.clock.now()
+        if (
+            not force
+            and self.last_status_write is not None
+            and now - self.last_status_write < self.status_interval_s
+        ):
+            return
+        self.status_path.parent.mkdir(parents=True, exist_ok=True)
+        self.status_path.write_text(status_text(self.store), encoding="utf-8")
+        self.last_status_write = now
+
+    def _write_gate(self) -> None:
+        counts = self.store.counts(self.stage)
+        passed = counts["total"] > 0 and counts["done"] == counts["total"]
+        payload = {
+            "task_id": self.stage,
+            "status": "PASS" if passed else "FAIL",
+            "counts": {key: value for key, value in counts.items() if value},
+            "timestamp": datetime.now(UTC).isoformat(timespec="seconds"),
+        }
+        path = gate_path(self.stage)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(payload, sort_keys=True) + "\n", encoding="utf-8")
+
+
+def status_text(store) -> str:
+    lines = []
+    for stage in store.stages():
+        counts = store.counts(stage)
+        eta = store.eta_seconds(stage)
+        eta_part = f", eta {eta:.0f}s" if eta is not None else ""
+        lines.append(
+            f"{stage}: done {counts['done']}/{counts['total']}"
+            f", queued {counts['queued']}, retry {counts['retry']}"
+            f", escalated {counts['escalated']}, unresolved {counts['unresolved']}"
+            f"{eta_part}"
+        )
+    pauses = store.active_pauses()
+    if pauses:
+        lines.append("quota pauses: " + ", ".join(pauses))
+    return "\n".join(lines) + "\n"
