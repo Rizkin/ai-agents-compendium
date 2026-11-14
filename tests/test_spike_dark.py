@@ -77,6 +77,20 @@ def test_variant_a_difference_probes(tmp_path):
     ]
 
 
+def test_variant_contrast_matches_literals(tmp_path):
+    metrics = run_spike(tmp_path)
+    text, code = metrics["regions"][0], metrics["regions"][1]
+    for variant in ("invert", "keep_light"):
+        assert text["variants"][variant]["text_contrast_ratio"] == pytest.approx(
+            17.57, abs=CONTRAST_TOL
+        )
+        assert code["variants"][variant]["text_contrast_ratio"] == pytest.approx(
+            17.54, abs=CONTRAST_TOL
+        )
+    for region in metrics["regions"][2:]:
+        assert region["variants"]["invert"]["text_contrast_ratio"] is None
+
+
 def test_step_c_lighten_probes_keep_light(tmp_path):
     metrics = run_spike(
         tmp_path, variant="keep_light", probes=["20,36", "56,20", "88,20"]

@@ -236,7 +236,14 @@ def _region_metrics(path, region, scale, requested, probes):
             col = round((px - x0) * scale)
             row = height - 1 - round((py - y0) * scale)
             sampled.append([px, py, list(pixels[row * width + col])])
-        variants[name] = {"probes": sampled}
+        variants[name] = {
+            "text_contrast_ratio": (
+                _text_contrast(pixels, width, height)
+                if region["kind"] in TEXT_KINDS
+                else None
+            ),
+            "probes": sampled,
+        }
     return {
         "kind": region["kind"],
         "page": region["page"],
