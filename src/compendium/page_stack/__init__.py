@@ -59,6 +59,18 @@ def add_text_widget(pdf_path: Path) -> None:
     doc.close()
 
 
+def fill_field(pdf_path: Path, value: str) -> None:
+    doc = pymupdf.open(pdf_path)
+    page = doc[0]
+    for widget in page.widgets():
+        if widget.field_name == FIELD_NAME:
+            widget.field_value = value
+            widget.update()
+            break
+    doc.save(pdf_path, incremental=True, encryption=pymupdf.PDF_ENCRYPT_KEEP)
+    doc.close()
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="page-stack")
     parser.add_argument("out", type=Path, help="path of the sample PDF to write")

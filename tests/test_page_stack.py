@@ -2,9 +2,26 @@ import pymupdf
 import pypdfium2 as pdfium
 import pytest
 
-from compendium.page_stack import main
+from compendium.page_stack import FIELD_RECT, add_text_widget, fill_field, main
 
 DARK = (11, 16, 32)
+DARK_FILL = tuple(v / 255 for v in DARK)
+RENDER_SCALE = 2
+
+
+def dark_fixture(tmp_path):
+    doc = pymupdf.open()
+    page = doc.new_page()
+    page.draw_rect(page.rect, fill=DARK_FILL, color=None)
+    out = tmp_path / "dark-fixture.pdf"
+    doc.save(out)
+    doc.close()
+    return out
+
+
+def field_crop(image):
+    left, top, right, bottom = (int(v * RENDER_SCALE) for v in (*FIELD_RECT, ))
+    return image.crop((left, top, right, bottom))
 
 
 @pytest.mark.local
@@ -31,3 +48,22 @@ def test_sample_pdf_has_text_widget(tmp_path):
     assert len(widgets) == 1
     assert widgets[0].field_type_string == "Text"
     assert widgets[0].field_name == "sample_field"
+
+
+@pytest.mark.local
+def test_typed_value_visible_after_fill(tmp_path):
+    out = dark_fixture(tmp_path)
+    add_text_widget(out)
+    fill_field(out, "A1")
+    doc = pymupdf.open(out)
+    (widget,) = doc[0].widgets()
+    assert widget.field_value == "A1"
+    doc.close()
+    pdf = pdfium.PdfDocument(out)
+    pdf.init_forms()
+    page = pdf[0]
+    image = page.render(scale=RENDER_SCALE, may_draw_forms=True).to_pil().convert("RGB")
+    crop = field_crop(image).convert("L")
+    dark, light = crop.getextrema()
+    assert dark < 80
+    assert light > 200
