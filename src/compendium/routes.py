@@ -8,8 +8,9 @@ import os
 import re
 import signal
 import subprocess
+import time
 import tomllib
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from pathlib import Path
 
 from compendium.lanes import RunResult
@@ -157,8 +158,9 @@ class ProbeResult:
     latency_s: float
     json_valid: bool
     quota_hit: bool
-    reset_hint: str
-    auth_ok: bool
+    quota_line: str = ""
+    reset_hint: str = ""
+    auth_ok: bool = False
 
 
 def probe(route, runner, clock, cwd=None, env=None, prompt=PROBE_PROMPT, timeout=PROBE_TIMEOUT_S):
@@ -184,7 +186,12 @@ def probe_full(route, runner, clock, cwd=None, env=None, prompt=PROBE_PROMPT, ti
 
 def _judge(route, run_result, latency) -> ProbeResult:
     combined = run_result.stdout + "\n" + run_result.stderr
-    quota_hit = bool(route.quota_re.search(combined))
+    quota_match = route.quota_re.search(combined)
+    quota_line = ""
+    if quota_match:
+        line_start = combined.rfind("\n", 0, quota_match.start()) + 1
+        line_end = combined.find("\n", quota_match.end())
+        quota_line = combined[line_start : len(combined) if line_end == -1 else line_end]
     reset_hint = ""
     reset_match = route.reset_re.search(combined)
     if reset_match:
@@ -195,9 +202,10 @@ def _judge(route, run_result, latency) -> ProbeResult:
         returncode=run_result.returncode,
         latency_s=latency,
         json_valid=json_valid,
-        quota_hit=quota_hit,
+        quota_hit=quota_match is not None,
+        quota_line=quota_line,
         reset_hint=reset_hint,
-        auth_ok=run_result.returncode == 0 and not quota_hit and not run_result.timed_out,
+        auth_ok=run_result.returncode == 0 and quota_match is None and not run_result.timed_out,
     )
 
 
@@ -207,3 +215,42 @@ def _json_valid(stdout: str) -> bool:
     except ValueError:
         return False
     return isinstance(parsed, dict) and all(key in parsed for key in PROBE_EXPECTED_KEYS)
+
+
+class MonotonicClock:
+    def now(self):
+        return time.monotonic()
+
+
+def main(argv=None) -> int:
+    import argparse
+
+    parser = argparse.ArgumentParser(prog="routes")
+    sub = parser.add_subparsers(dest="command", required=True)
+    probe_parser = sub.add_parser("probe", help="send one synthetic zero-shot JSON job per route")
+    probe_parser.add_argument("--config", type=Path, default=Path("config/routes.toml"))
+    probe_parser.add_argument("--route", help="probe only this route name")
+    probe_parser.add_argument("--prompt-file", type=Path, help="read the probe prompt from a file")
+    probe_parser.add_argument("--out", type=Path, help="write raw CLI output under this directory")
+    args = parser.parse_args(argv)
+    routes = load_routes(args.config)
+    if args.route:
+        if args.route not in routes:
+            parser.error(f"unknown route: {args.route}")
+        names = [args.route]
+    else:
+        names = sorted(name for name, route in routes.items() if route.available)
+    prompt = args.prompt_file.read_text() if args.prompt_file else PROBE_PROMPT
+    runner = SubprocessProbeRunner()
+    clock = MonotonicClock()
+    for name in names:
+        run_result, result = probe_full(routes[name], runner, clock, prompt=prompt)
+        if args.out:
+            args.out.mkdir(parents=True, exist_ok=True)
+            (args.out / f"{name}.txt").write_text(run_result.stdout + "\n" + run_result.stderr)
+        print(json.dumps(asdict(result), sort_keys=True))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

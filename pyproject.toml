@@ -18,6 +18,7 @@ packages = ["src/compendium"]
 [project.scripts]
 lanes = "compendium.lanes:main"
 leakscan = "compendium.leakscan:main"
+routes = "compendium.routes:main"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

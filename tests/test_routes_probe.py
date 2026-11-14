@@ -1,3 +1,4 @@
+import json
 import os
 import re
 import tomllib
@@ -140,3 +141,101 @@ def test_child_env_has_no_forbidden_keys(monkeypatch, tmp_path):
     env = runner.calls[0]["env"]
     assert "FAKE_KEY_123" not in env.values()
     assert not {"OPENAI_API_KEY", "ANTHROPIC_API_KEY", "ZAI_API_KEY", "MY_SERVICE_TOKEN"} & set(env)
+
+
+def multi_route_toml(tmp_path, names, script="good.sh"):
+    text = "\n".join(
+        VALID_ENTRY.replace("[glm]", f"[{name}]")
+        .replace('name = "glm"', f'name = "{name}"')
+        .replace('argv = ["fake-cli", "-p"]', f'argv = ["{tmp_path / "cli-bin" / script}"]')
+        for name in names
+    )
+    return write_toml(tmp_path, text)
+
+
+def run_cli(capsys, *argv):
+    from compendium.routes import main
+
+    exit_code = main(list(argv))
+    lines = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    return exit_code, lines
+
+
+def test_cli_prints_one_json_line_for_selected_route(tmp_path, cli_bin, capsys):
+    config = multi_route_toml(tmp_path, ["glm"])
+    exit_code, lines = run_cli(capsys, "probe", "--config", str(config), "--route", "glm")
+    assert exit_code == 0
+    assert len(lines) == 1
+    record = lines[0]
+    assert record["route"] == "glm"
+    assert record["json_valid"] is True
+    assert isinstance(record["latency_s"], float)
+    assert record["quota_hit"] is False
+    assert record["reset_hint"] == ""
+
+
+def test_cli_probes_all_available_routes_without_flag(tmp_path, cli_bin, capsys):
+    config = multi_route_toml(tmp_path, ["glm", "haiku"])
+    _, lines = run_cli(capsys, "probe", "--config", str(config))
+    assert [record["route"] for record in lines] == ["glm", "haiku"]
+
+
+def test_cli_skips_unavailable_routes(tmp_path, cli_bin, capsys):
+    config = multi_route_toml(tmp_path, ["glm", "haiku"])
+    raw = config.read_text()
+    haiku_block = raw.index("[haiku]")
+    available_line = "available = true\n"
+    flip_at = raw.index(available_line, haiku_block)
+    config.write_text(raw[:flip_at] + "available = false\n" + raw[flip_at + len(available_line) :])
+    _, lines = run_cli(capsys, "probe", "--config", str(config))
+    assert [record["route"] for record in lines] == ["glm"]
+
+
+def test_cli_reports_quota_text_and_reset_hint(tmp_path, cli_bin, capsys):
+    config = multi_route_toml(tmp_path, ["glm"], script="quota.sh")
+    _, lines = run_cli(capsys, "probe", "--config", str(config), "--route", "glm")
+    record = lines[0]
+    assert record["quota_hit"] is True
+    assert "usage limit" in record["quota_line"]
+    assert record["reset_hint"] == "17:30"
+
+
+def test_cli_prompt_file_reaches_cli_stdin(tmp_path, cli_bin, capsys):
+    copy_path = tmp_path / "stdin-copy.txt"
+    script = tmp_path / "cli-bin" / "copy.sh"
+    script.write_text(f"#!/bin/sh\ncat > {copy_path}\nprintf '%s' '{GOOD}'\n")
+    script.chmod(0o755)
+    config = multi_route_toml(tmp_path, ["glm"], script="copy.sh")
+    prompt_file = tmp_path / "prompt.txt"
+    prompt_file.write_text("synthetic probe prompt\n")
+    exit_code, lines = run_cli(
+        capsys,
+        "probe",
+        "--config",
+        str(config),
+        "--route",
+        "glm",
+        "--prompt-file",
+        str(prompt_file),
+    )
+    assert exit_code == 0
+    assert copy_path.read_text() == "synthetic probe prompt\n"
+    assert lines[0]["json_valid"] is True
+
+
+def test_cli_writes_raw_output_when_out_given(tmp_path, cli_bin, capsys):
+    config = multi_route_toml(tmp_path, ["glm"])
+    out_dir = tmp_path / "raw"
+    exit_code, _ = run_cli(
+        capsys, "probe", "--config", str(config), "--route", "glm", "--out", str(out_dir)
+    )
+    assert exit_code == 0
+    assert (out_dir / "glm.txt").read_text().startswith(GOOD[:5])
+
+
+def test_cli_unknown_route_name_errors(tmp_path, cli_bin, capsys):
+    config = multi_route_toml(tmp_path, ["glm"])
+    with pytest.raises(SystemExit) as exc:
+        run_cli(capsys, "probe", "--config", str(config), "--route", "bogus")
+    assert exc.value.code != 0
+    assert "unknown route" in capsys.readouterr().err
