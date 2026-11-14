@@ -31,11 +31,11 @@ def _rect(left, bottom, right, top, fill):
     return obj
 
 
-def _text(doc, font, chars, size, x, y):
+def _text(doc, font, chars, size, x, y, fill=(0, 0, 0)):
     handle = C.FPDFText_LoadStandardFont(doc.raw, font.encode())
     obj = C.FPDFPageObj_CreateTextObj(doc.raw, handle, size)
     C.FPDFText_SetText(obj, _wchars(chars))
-    C.FPDFPageObj_SetFillColor(obj, 0, 0, 0, 255)
+    C.FPDFPageObj_SetFillColor(obj, fill[0], fill[1], fill[2], 255)
     C.FPDFPageObj_SetMatrix(obj, C.FS_MATRIX(1.0, 0.0, 0.0, 1.0, x, y))
     return obj
 
@@ -78,6 +78,18 @@ def build_book(path):
     p3 = doc.new_page(PAGE_W, PAGE_H)
     C.FPDFPage_InsertObject(p3.raw, _rect(0.0, 0.0, 72.0, 72.0, (255, 0, 0)))
     C.FPDFPage_GenerateContent(p3.raw)
+    doc.save(path)
+    return path
+
+
+def build_wcag_book(path):
+    doc = pdfium.PdfDocument.new()
+    page = doc.new_page(PAGE_W, PAGE_H)
+    C.FPDFPage_InsertObject(page.raw, _rect(0.0, 0.0, PAGE_W, PAGE_H, (118, 118, 118)))
+    C.FPDFPage_InsertObject(
+        page.raw, _text(doc, "Helvetica", TEXT_CHARS, 12.0, 10.0, 30.0, fill=(255, 255, 255))
+    )
+    C.FPDFPage_GenerateContent(page.raw)
     doc.save(path)
     return path
 

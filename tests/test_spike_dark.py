@@ -78,11 +78,30 @@ def test_variant_a_difference_probes(tmp_path):
     ]
 
 
+def test_contrast_wcag_reference_pairs(tmp_path):
+    from synthetic_pdf import PAGE_H, PAGE_W, build_wcag_book
+
+    pdf = build_wcag_book(tmp_path / "wcag.pdf")
+    regions = write_regions(
+        tmp_path / "regions.json",
+        regions=[{"kind": "text", "page": 0, "bbox": [0.0, 0.0, PAGE_W, PAGE_H]}],
+    )
+    out = tmp_path / "metrics.json"
+    from compendium.spike_dark import main
+
+    rc = main(["--pdf", str(pdf), "--regions", str(regions), "--out", str(out)])
+    assert rc == 0
+    metrics = json.loads(out.read_text())
+    assert metrics["regions"][0]["baseline"]["text_contrast_ratio"] == pytest.approx(
+        4.54, abs=CONTRAST_TOL
+    )
+
+
 def test_cli_error_paths(tmp_path, capsys):
     from compendium.spike_dark import main
 
     pdf = build_book(tmp_path / "book.pdf")
-    regions = write_regions(tmp_path / "regions.json")
+    write_regions(tmp_path / "regions.json")
     out = tmp_path / "out.json"
     missing = write_regions(tmp_path / "missing.json")
     bad_kind = write_regions(
