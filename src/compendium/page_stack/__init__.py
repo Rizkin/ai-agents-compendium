@@ -150,7 +150,6 @@ def _field_histogram(pdf_path: Path) -> tuple[int, ...]:
     image = pdf[0].render(scale=RENDER_SCALE, may_draw_forms=True).to_pil().convert("L")
     pdf.close()
     left, top, right, bottom = (int(v * RENDER_SCALE) for v in FIELD_RECT)
-    # Trim past the widget border frame so only the typed value counts.
     field = image.crop((left, top, right, bottom))
     width, height = field.size
     crop = field.crop(

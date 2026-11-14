@@ -183,8 +183,6 @@ def restyle_widget(pdf_path, fill, text_color, border_color=None):
 
 @pytest.mark.local
 def test_typed_text_needs_contrast_against_fill(tmp_path):
-    # regression: crop-extrema passed on border-supplied dark pixels even when
-    # the typed value itself had far too little contrast with the fill
     out = dark_fixture(tmp_path)
     add_text_widget(out)
     restyle_widget(out, FALLBACK_FILL, (0.45, 0.47, 0.52), FALLBACK_TEXT)
