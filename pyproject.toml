@@ -3,7 +3,7 @@ name = "compendium"
 version = "0.1.0"
 description = "ai-agents-compendium bootstrap: config loader, lanes driver, leak scan"
 requires-python = ">=3.12"
-dependencies = []
+dependencies = ["pypdfium2>=5"]
 
 [dependency-groups]
 dev = ["pytest>=8", "ruff>=0.8"]
@@ -18,6 +18,7 @@ packages = ["src/compendium"]
 [project.scripts]
 lanes = "compendium.lanes:main"
 leakscan = "compendium.leakscan:main"
+compendium-spike-dark = "compendium.spike_dark:main"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

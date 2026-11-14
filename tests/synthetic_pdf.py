@@ -31,29 +31,30 @@ def _rect(left, bottom, right, top, fill):
 
 
 def _text(doc, font, chars, size, x, y):
-    obj = C.FPDFPageObj_CreateTextObj(doc.raw, _wchars(font), size)
+    handle = C.FPDFText_LoadStandardFont(doc.raw, font.encode())
+    obj = C.FPDFPageObj_CreateTextObj(doc.raw, handle, size)
     C.FPDFText_SetText(obj, _wchars(chars))
     C.FPDFPageObj_SetFillColor(obj, 0, 0, 0, 255)
-    C.FPDFPageObj_SetMatrix(obj, 1.0, 0.0, 0.0, 1.0, x, y)
+    C.FPDFPageObj_SetMatrix(obj, C.FS_MATRIX(1.0, 0.0, 0.0, 1.0, x, y))
     return obj
 
 
 def _image(page, doc):
     obj = C.FPDFPageObj_NewImageObj(doc.raw)
-    pixels = [
-        QUADRANT_COLORS["top_left"],
-        QUADRANT_COLORS["top_right"],
-        QUADRANT_COLORS["bottom_left"],
-        QUADRANT_COLORS["bottom_right"],
-    ]
-    bgra = bytearray()
-    for r, g, b in pixels:
-        bgra += bytes((b, g, r, 255))
-    buf = (ctypes.c_ubyte * len(bgra)).from_buffer_copy(bytes(bgra))
-    pages = (ctypes.c_void_p * 1)(page.raw)
-    C.FPDFImageObj_SetPixel(pages, 1, obj, 2, 2, buf, 8, C.FPDFBitmap_BGRA)
+    bmp = C.FPDFBitmap_Create(2, 2, 0)
+    for name, (x, y) in (
+        ("top_left", (0, 0)),
+        ("top_right", (1, 0)),
+        ("bottom_left", (0, 1)),
+        ("bottom_right", (1, 1)),
+    ):
+        r, g, b = QUADRANT_COLORS[name]
+        C.FPDFBitmap_FillRect(bmp, x, y, 1, 1, r, g, b, 255)
+    pages = (C.FPDF_PAGE * 1)(page.raw)
+    C.FPDFImageObj_SetBitmap(pages, 1, obj, bmp)
+    C.FPDFBitmap_Destroy(bmp)
     left, bottom, right, top = IMAGE_RECT
-    C.FPDFPageObj_SetMatrix(obj, right - left, 0.0, 0.0, top - bottom, left, bottom)
+    C.FPDFPageObj_SetMatrix(obj, C.FS_MATRIX(right - left, 0.0, 0.0, top - bottom, left, bottom))
     return obj
 
 
