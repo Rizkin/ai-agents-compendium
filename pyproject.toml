@@ -26,6 +26,7 @@ packages = ["src/compendium"]
 [project.scripts]
 lanes = "compendium.lanes:main"
 leakscan = "compendium.leakscan:main"
+routes = "compendium.routes:main"
 compendium-spike-dark = "compendium.spike_dark:main"
 page-stack = "compendium.page_stack:main"
 

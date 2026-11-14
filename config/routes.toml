@@ -1,0 +1,77 @@
+# Route definitions (spec 4.4). Command shapes and env var names only; never secrets.
+# The live proof run is a separate lane step; gaps marked UNVERIFIED are confirmed there.
+
+[glm]
+name = "glm"
+argv = ["claude-zai", "-p", "--model", "GLM-5.3"]
+model = "GLM-5.3"
+stdin_prompt = true
+tools_off = false
+single_turn = true
+auth_mode = "zai-plan"
+env_allow = []
+sandbox = ""
+quota_pattern = "usage limit"
+reset_pattern = 'resets?\s+(?:at\s+)?(\d{1,2}:\d{2})'
+available = true
+notes = "live probe 2026-11-14: auth ok, JSON valid, returncode 0; stdin prompt confirmed; wrapper tools-off and single-turn flags UNVERIFIED"
+
+[opencode]
+name = "opencode"
+argv = ["opencode", "run", "-m", "opencode-go/deepseek-v4.1-flash"]
+model = "opencode-go/deepseek-v4.1-flash"
+stdin_prompt = false
+tools_off = false
+single_turn = true
+auth_mode = "provider-plan"
+env_allow = []
+sandbox = ""
+quota_pattern = "usage limit|rate limit"
+reset_pattern = 'resets?\s+(?:at\s+)?(\d{1,2}:\d{2})'
+available = true
+notes = "UNRESOLVED: with the spec 4.4 -m opencode-go/deepseek-v4.1-flash, live probe returns rc 1 'Unexpected server error' (2 probe runs, and Forge's own bin/build call shape with a trivial prompt also fails). An earlier run without -m, on opencode's default model, returned valid JSON (model not confirmed). Re-probe before any Tier 3 use. Prompt-as-argument confirmed; stdin flag UNVERIFIED"
+
+[astra]
+name = "astra"
+argv = ["codex", "exec", "--model", "gpt-6.1-sol", "-"]
+model = "gpt-6.1-sol"
+stdin_prompt = true
+tools_off = false
+single_turn = true
+auth_mode = "chatgpt-login"
+env_allow = []
+sandbox = ""
+quota_pattern = "usage limit"
+reset_pattern = 'resets?\s+(?:at\s+)?(\d{1,2}:\d{2})'
+available = true
+notes = "live probe 2026-11-14: auth ok, JSON valid, returncode 0; stdin prompt confirmed; GPT-6 Astra slug UNRESOLVED, gpt-6.1-sol kept until found"
+
+[opus]
+name = "opus"
+argv = ["claude", "-p", "--model", "opus"]
+model = "opus"
+stdin_prompt = true
+tools_off = false
+single_turn = true
+auth_mode = "claude-plan"
+env_allow = []
+sandbox = ""
+quota_pattern = "usage limit"
+reset_pattern = 'resets?\s+(?:at\s+)?(\d{1,2}:\d{2})'
+available = true
+notes = "live probe 2026-11-14: auth ok, JSON valid, returncode 0; configured argv ran as written; tools-off flag UNVERIFIED"
+
+[haiku]
+name = "haiku"
+argv = ["claude", "-p", "--model", "haiku"]
+model = "haiku"
+stdin_prompt = true
+tools_off = false
+single_turn = true
+auth_mode = "claude-plan"
+env_allow = []
+sandbox = ""
+quota_pattern = "usage limit"
+reset_pattern = 'resets?\s+(?:at\s+)?(\d{1,2}:\d{2})'
+available = true
+notes = "live probe 2026-11-14: auth ok, JSON valid, returncode 0; configured argv ran as written; tools-off flag UNVERIFIED"
