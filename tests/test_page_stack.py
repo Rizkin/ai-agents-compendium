@@ -135,6 +135,28 @@ def test_diagram_region_background_is_page_colour(tmp_path):
 
 
 @pytest.mark.local
+def test_heading_text_does_not_overlap_diagram(tmp_path):
+    out = tmp_path / "sample.pdf"
+    assert main([str(out)]) == 0
+    doc = pymupdf.open(out)
+    page = doc[0]
+    heading = pymupdf.Rect()
+    diagram = pymupdf.Rect()
+    for block in page.get_text("blocks"):
+        if "page-stack probe" in block[4]:
+            heading |= pymupdf.Rect(block[:4])
+    for drawing in page.get_drawings():
+        rect = drawing["rect"]
+        if rect.x0 <= 0 and rect.x1 >= page.rect.width:
+            continue
+        diagram |= rect
+    doc.close()
+    assert not heading.is_empty
+    assert not diagram.is_empty
+    assert not heading.intersects(diagram)
+
+
+@pytest.mark.local
 def test_sample_pdf_has_text_widget(tmp_path):
     out = tmp_path / "sample.pdf"
     main([str(out)])

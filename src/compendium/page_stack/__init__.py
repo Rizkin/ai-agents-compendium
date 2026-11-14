@@ -71,7 +71,7 @@ def build_sample_html(mono_font: tuple[Path, str]) -> str:
     css = f"""
 @page {{ size: letter; margin: 0; }}
 html, body {{ margin: 0; background: #0B1020; }}
-body {{ color: #E8ECF4; font-family: '{mono_font[1]}', monospace; padding: 54pt; }}
+body {{ color: #E8ECF4; font-family: '{mono_font[1]}', monospace; padding: 140pt 54pt 54pt; }}
 {_font_face(mono_font)}
 figure {{ margin: 24pt 0; }}
 svg {{ background: transparent; }}
