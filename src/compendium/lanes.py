@@ -1,0 +1,621 @@
+"""Lane driver (spec 4.2): run ready Tasks in up to 5 clone lanes."""
+
+from __future__ import annotations
+
+import contextlib
+import hashlib
+import json
+import os
+import re
+import signal
+import subprocess
+import time
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from pathlib import Path
+
+from compendium.config import read_gate
+
+
+@dataclass(frozen=True)
+class Task:
+    id: str
+    status: str
+    blocked_by: list[str]
+    tier: int | None
+    data_gate: str | None
+    path: Path
+
+
+@dataclass(frozen=True)
+class RunResult:
+    returncode: int = 0
+    stdout: str = ""
+    stderr: str = ""
+    timed_out: bool = False
+
+
+class SubprocessRunner:
+    def run(self, cmd, cwd, env=None, timeout=None) -> RunResult:
+        proc = subprocess.Popen(
+            cmd,
+            cwd=cwd,
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            start_new_session=True,
+        )
+        try:
+            stdout, stderr = proc.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(proc.pid, signal.SIGKILL)
+            stdout, stderr = proc.communicate()
+            return RunResult(
+                returncode=124, stdout=stdout or "", stderr=stderr or "", timed_out=True
+            )
+        return RunResult(proc.returncode, stdout, stderr)
+
+
+LANE_COMMAND = ("claude", "-p", "--model", "haiku", "--permission-mode", "auto")
+DEFAULT_TASK_TIMEOUT_S = 7200.0
+DEFAULT_TIER_CAPS = {2: 2, 3: 4}
+
+
+def lane_command(task_id: str) -> list[str]:
+    return [*LANE_COMMAND, f"/forge next ai-agents-compendium {task_id}"]
+
+
+class LaneDriver:
+    """One lane = one clone checkout; never two sessions in one checkout."""
+
+    def __init__(
+        self,
+        tasks_dir: Path,
+        vault_dir: Path,
+        lanes_root: Path,
+        runner,
+        clock,
+        repo_name: str = "ai-agents-compendium",
+        max_lanes: int = 5,
+        tier_caps: dict[int, int] | None = None,
+        task_timeout_s: float = DEFAULT_TASK_TIMEOUT_S,
+        nvm_bin: str | None = None,
+        status_interval_s: float = 300.0,
+    ):
+        self.tasks_dir = Path(tasks_dir)
+        self.vault_dir = Path(vault_dir)
+        self.lanes_root = Path(lanes_root)
+        self.runner = runner
+        self.clock = clock
+        self.repo_name = repo_name
+        self.max_lanes = max_lanes
+        self.tier_caps = dict(tier_caps or DEFAULT_TIER_CAPS)
+        self.task_timeout_s = task_timeout_s
+        self.nvm_bin = nvm_bin
+        self.executor = ThreadPoolExecutor(max_workers=max_lanes)
+        self.lanes: dict[int, object] = {}
+        self.refusals: dict[str, str] = {}
+        self.paused_until: float | None = None
+        self.usage_limit_hit = False
+        self.stopped = False
+        self.status_interval_s = status_interval_s
+        self.last_status_write: float | None = None
+
+    def lane_dir(self, n: int) -> Path:
+        return self.lanes_root / f"{self.repo_name}-lane{n}"
+
+    def max_concurrent(self) -> int:
+        return 3 if self.usage_limit_hit else self.max_lanes
+
+    def tier_running(self, tier: int) -> int:
+        return sum(
+            1 for lane in self.lanes.values() if lane.task.tier == tier
+        )
+
+    def tick(self) -> None:
+        self._check_stop_flag()
+        if not self.stopped:
+            self.check_gates()
+        self._reap()
+        if not self.stopped and not (
+            self.paused_until is not None and self.clock.now() < self.paused_until
+        ):
+            active_ids = {lane.task.id for lane in self.lanes.values()}
+            for task in ready_tasks(self.tasks_dir):
+                if task.id in active_ids:
+                    continue
+                if len(self.lanes) >= self.max_concurrent():
+                    break
+                if task.tier not in self.tier_caps:
+                    self.refusals[task.id] = (
+                        f"{task.id}: tier {task.tier} refused "
+                        "(builders run at tier 2 or 3 only)"
+                    )
+                    continue
+                if self.tier_running(task.tier) >= self.tier_caps[task.tier]:
+                    continue
+                self._launch(task)
+        self._write_status_if_due()
+
+    def _check_stop_flag(self) -> None:
+        if (self.vault_dir / "lanes" / STOP_FLAG).exists():
+            self.stopped = True
+
+    def snapshot_lines(self) -> list[str]:
+        lines = [f"lanes busy: {len(self.lanes)}/{self.max_concurrent()}"]
+        if self.stopped:
+            lines.append("stopped: draining")
+        if self.paused_until is not None:
+            lines.append(f"paused until: {self.paused_until:.0f}")
+        for n, lane in sorted(self.lanes.items()):
+            lines.append(f"lane{n}: {lane.task.id} (tier {lane.task.tier}) running")
+        lines += [f"refused: {r}" for r in self.refusals.values()]
+        return lines
+
+    def _write_status_if_due(self) -> None:
+        now = self.clock.now()
+        if self.last_status_write is not None and now - self.last_status_write < self.status_interval_s:
+            return
+        status_dir = self.vault_dir / "lanes"
+        status_dir.mkdir(parents=True, exist_ok=True)
+        (status_dir / STATUS_FILE).write_text(
+            "\n".join(self.snapshot_lines()) + "\n"
+        )
+        self.last_status_write = now
+
+    def drain(self) -> None:
+        while self.lanes:
+            for future in self.lanes.values():
+                future.wait()
+            self._reap()
+
+    def stop(self) -> None:
+        self.stopped = True
+
+    def _launch(self, task: Task) -> None:
+        for n in range(1, self.max_concurrent() + 1):
+            if n not in self.lanes:
+                break
+        else:
+            return
+        if not self.lane_dir(n).is_dir():
+            self.refusals[task.id] = f"{task.id}: lane clone missing: {self.lane_dir(n)}"
+            return
+        future = self.executor.submit(
+            self.runner.run,
+            lane_command(task.id),
+            self.lane_dir(n),
+            self.child_env(),
+            self.task_timeout_s,
+        )
+        self.lanes[n] = _LaneRun(task, future)
+
+    def child_env(self) -> dict:
+        env = {}
+        source = os.environ
+        for key in ENV_ALLOWLIST:
+            if key in source:
+                env[key] = source[key]
+        for key, value in source.items():
+            if key.startswith("XDG_") or key in GIT_IDENTITY_VARS:
+                env[key] = value
+        if self.nvm_bin:
+            env["PATH"] = f"{self.nvm_bin}:{env.get('PATH', '')}"
+        for key in list(env):
+            if key in FORBIDDEN_ENV or key.startswith(FORBIDDEN_ENV_PREFIXES) or SECRET_SUFFIX_RE.search(key):
+                del env[key]
+        return env
+
+    def _reap(self) -> None:
+        for n in sorted(self.lanes):
+            lane = self.lanes[n]
+            if not lane.future.done():
+                continue
+            del self.lanes[n]
+            self._handle_result(lane.task, lane.wait())
+
+    def _handle_result(self, task: Task, result: RunResult) -> None:
+        combined = result.stdout + "\n" + result.stderr
+        if result.returncode != 0 and USAGE_LIMIT_RE.search(combined):
+            reset = parse_reset_time(combined, self.clock.now())
+            if reset is not None:
+                self.paused_until = reset
+                self.usage_limit_hit = True
+                return
+        if result.returncode == 0 and not result.timed_out:
+            return
+        issue = "timed out" if result.timed_out else "lane failed"
+        session_log = (result.stdout + "\n" + result.stderr).strip()[-4000:]
+        self._escalate(task, issue, f"Session log (tail):\n{session_log}", lane_rc=result.returncode)
+
+    def check_gates(self) -> list[str]:
+        """Reopen done Tasks whose gate file now reports FAIL."""
+        reopened = []
+        for task in load_tasks(self.tasks_dir):
+            if task.status != "done" or task.data_gate is None:
+                continue
+            gate = read_gate(task.data_gate)
+            if gate.status != "FAIL":
+                continue
+            self._reopen_with_gate(task, gate)
+            reopened.append(task.id)
+        return reopened
+
+    def _reopen_with_gate(self, task: Task, gate) -> None:
+        counts = json.dumps(gate.counts, sort_keys=True)
+        _update_note(task, "blocked", counts_line=f"gate FAIL counts: {counts}")
+        self._escalate(task, "gate FAIL", f"Gate file:\nstatus: FAIL\ncounts: {counts}")
+
+    def _escalate(self, task: Task, issue: str, evidence: str, lane_rc: int | None = None) -> str:
+        prompt = (
+            f"Task {task.id} {issue} in a build lane.\n"
+            f"Task note:\n{task.path.read_text()}\n"
+            f"{evidence}\n"
+            'Reply with the first line exactly "DECISION: <word>" where <word> '
+            "is one of: retry, re-tier, split, re-spec, park."
+        )
+        try:
+            reply = self.runner.run(
+                ["claude", "-p", "--model", "opus", prompt],
+                self.vault_dir,
+                self.child_env(),
+                ESCALATION_TIMEOUT_S,
+            )
+        except OSError as exc:
+            reply = RunResult(returncode=127, stderr=f"escalation failed: {exc}")
+        decision = parse_decision(reply.stdout)
+        effect = apply_decision(task, decision)
+        self._write_escalation(task, issue, decision, effect, reply, lane_rc)
+        return decision
+
+    def _write_escalation(
+        self,
+        task: Task,
+        issue: str,
+        decision: str | None,
+        effect: str,
+        reply: RunResult,
+        lane_rc: int | None = None,
+    ) -> None:
+        escalations = self.vault_dir / "escalations"
+        escalations.mkdir(parents=True, exist_ok=True)
+        shown = decision if decision else "UNPARSEABLE"
+        rc_part = f" (lane rc={lane_rc})" if lane_rc is not None else ""
+        lines = [
+            f"issue: {task.id} {issue}{rc_part}",
+            f"decision: {shown} (Opus rc={reply.returncode})",
+        ]
+        if decision == "park" or decision is None:
+            lines.append(f"reason: {parse_decision_reason(reply.stdout)}")
+        lines.append(f"effect: {effect}")
+        (escalations / f"{task.id}.md").write_text("\n".join(lines) + "\n")
+
+
+DECISIONS = ("retry", "re-tier", "split", "re-spec", "park")
+ESCALATION_TIMEOUT_S = 1800.0
+STOP_FLAG = "_stop"
+STATUS_FILE = "_status.md"
+OPPOSITE_TIER = {2: 3, 3: 2}
+USAGE_LIMIT_RE = re.compile(r"usage limit", re.IGNORECASE)
+RESET_TIME_RE = re.compile(r"resets?\s+(?:at\s+)?(\d{1,2}):(\d{2})", re.IGNORECASE)
+ENV_ALLOWLIST = ("PATH", "HOME", "TERM", "LANG", "USER", "COMPENDIUM_DATA")
+GIT_IDENTITY_VARS = (
+    "GIT_AUTHOR_NAME",
+    "GIT_AUTHOR_EMAIL",
+    "GIT_COMMITTER_NAME",
+    "GIT_COMMITTER_EMAIL",
+)
+FORBIDDEN_ENV = {"OPENAI_API_KEY", "OPENROUTER_API_KEY", "ANTHROPIC_API_KEY"}
+FORBIDDEN_ENV_PREFIXES = ("ANTHROPIC_", "ZAI_", "OPENAI_", "OPENROUTER_")
+SECRET_SUFFIX_RE = re.compile(r"_(KEY|TOKEN|SECRET)\Z")
+
+
+def parse_reset_time(text: str, now: float) -> float | None:
+    match = RESET_TIME_RE.search(text)
+    if not match:
+        return None
+    hour, minute = int(match.group(1)), int(match.group(2))
+    if hour > 23 or minute > 59:
+        return None
+    reset = datetime.fromtimestamp(now).replace(
+        hour=hour, minute=minute, second=0, microsecond=0
+    )
+    if reset.timestamp() <= now:
+        reset += timedelta(days=1)
+    return reset.timestamp()
+
+
+DECISION_LINE_RE = re.compile(r"(?i)^\s*DECISION:\s*([a-z][a-z-]*)\s*$")
+
+
+def parse_decision(stdout: str) -> str | None:
+    for line in stdout.splitlines():
+        if not line.strip():
+            continue
+        match = DECISION_LINE_RE.match(line)
+        if not match:
+            return None
+        word = match.group(1).lower()
+        return word if word in DECISIONS else None
+    return None
+
+
+def parse_decision_reason(stdout: str) -> str:
+    for line in stdout.splitlines():
+        if not line.strip():
+            continue
+        match = DECISION_LINE_RE.match(line)
+        if not match:
+            return "unparseable"
+        return match.group(1).lower()
+    return "unparseable"
+
+
+def _update_note(
+    task: Task, status: str, tier: int | None = None, counts_line: str | None = None
+) -> None:
+    text = task.path.read_text()
+    match = _FRONTMATTER.match(text)
+    if not match:
+        return
+    head, body = text[: match.end()], text[match.end() :]
+    lines = []
+    for line in head.splitlines():
+        if line.startswith("status:"):
+            line = f"status: {status}"
+        elif line.startswith("tier:") and tier is not None:
+            line = f"tier: {tier}"
+        lines.append(line)
+    if counts_line:
+        body = body.rstrip("\n") + f"\n\n{counts_line}\n"
+    task.path.write_text("\n".join(lines) + "\n" + body)
+
+
+def apply_decision(task: Task, decision: str | None) -> str:
+    if decision == "retry":
+        _update_note(task, "todo")
+        return f"{task.id} returned to todo"
+    if decision == "re-tier":
+        new_tier = OPPOSITE_TIER.get(task.tier)
+        _update_note(task, "todo", tier=new_tier)
+        return f"{task.id} re-tiered to {new_tier}"
+    if decision == "split":
+        _update_note(task, "blocked")
+        return f"{task.id} parked as blocked pending split into new Tasks"
+    if decision == "re-spec":
+        _update_note(task, "blocked")
+        return f"{task.id} parked as blocked pending re-spec within section 11"
+    if decision == "park":
+        _update_note(task, "parked")
+        return f"{task.id} parked"
+    _update_note(task, "parked")
+    return f"{task.id} parked; decision unparseable"
+
+
+@dataclass
+class _LaneRun:
+    task: Task
+    future: object
+
+    def wait(self) -> RunResult:
+        try:
+            return self.future.result()
+        except OSError as exc:
+            return RunResult(returncode=1, stderr=f"runner error: {exc!r}")
+
+
+_FRONTMATTER = re.compile(r"\A---\s*\n(.*?)\n---\s*\n", re.DOTALL)
+
+
+def _frontmatter_fields(text: str) -> dict[str, str]:
+    match = _FRONTMATTER.match(text)
+    if not match:
+        return {}
+    fields = {}
+    for line in match.group(1).splitlines():
+        key, sep, value = line.partition(":")
+        if sep:
+            fields[key.strip()] = value.strip()
+    return fields
+
+
+def _parse_ids(raw: str) -> list[str]:
+    return [part.strip() for part in raw.split(",") if part.strip()]
+
+
+def parse_task_note(path: Path) -> Task:
+    fields = _frontmatter_fields(path.read_text())
+    tier_raw = fields.get("tier", "")
+    return Task(
+        id=fields.get("id") or path.stem,
+        status=fields.get("status", ""),
+        blocked_by=_parse_ids(fields.get("blocked_by", "")),
+        tier=int(tier_raw) if tier_raw.isdigit() else None,
+        data_gate=fields.get("data_gate") or None,
+        path=path,
+    )
+
+
+def load_tasks(tasks_dir: Path) -> list[Task]:
+    return [parse_task_note(p) for p in sorted(tasks_dir.glob("*.md"))]
+
+
+def gate_passes(task: Task) -> bool:
+    if task.data_gate is None:
+        return True
+    return read_gate(task.data_gate).status == "PASS"
+
+
+def ready_tasks(tasks_dir: Path) -> list[Task]:
+    tasks = {t.id: t for t in load_tasks(tasks_dir)}
+    ready = []
+    for task in tasks.values():
+        if task.status != "todo":
+            continue
+        deps_ok = all(
+            dep in tasks and tasks[dep].status == "done" for dep in task.blocked_by
+        )
+        if deps_ok and gate_passes(task):
+            ready.append(task)
+    return ready
+
+
+class RealClock:
+    def now(self) -> float:
+        import time
+
+        return time.time()
+
+    def sleep(self, seconds: float) -> None:
+        import time
+
+        time.sleep(seconds)
+
+
+def discover_nvm_bin() -> str | None:
+    versions = Path.home() / ".nvm" / "versions" / "node"
+    bins = sorted(versions.glob("*/bin"))
+    return str(bins[-1]) if bins else None
+
+
+def _default_vault() -> Path | None:
+    import os
+
+    raw = os.environ.get("COMPENDIUM_VAULT")
+    return Path(raw).expanduser() if raw else None
+
+
+def start_lock_path(vault_dir: Path, lanes_root: Path) -> Path:
+    key = hashlib.sha256(str(Path(lanes_root).resolve()).encode()).hexdigest()[:16]
+    return Path(vault_dir) / "lanes" / f"start-{key}.pid"
+
+
+def _pid_alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def _lock_holder(path: Path) -> str:
+    for _ in range(50):
+        try:
+            raw = path.read_text().strip()
+        except FileNotFoundError:
+            time.sleep(0.001)
+            continue
+        if raw:
+            return raw
+        time.sleep(0.001)
+    return ""
+
+
+def acquire_start_lock(vault_dir: Path, lanes_root: Path) -> Path | None:
+    path = start_lock_path(vault_dir, lanes_root)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    payload = f"{os.getpid()}\n".encode()
+    replaced = False
+    for _ in range(2):
+        try:
+            fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+        except FileExistsError:
+            if replaced:
+                return None
+            raw = _lock_holder(path)
+            if raw.isdigit() and _pid_alive(int(raw)):
+                return path
+            tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+            tmp.write_bytes(payload)
+            os.replace(tmp, path)
+            replaced = True
+            continue
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(payload)
+        return None
+    return None if replaced else path
+
+
+def main(argv: list[str] | None = None) -> int:
+    import argparse
+    import sys
+
+    parser = argparse.ArgumentParser(prog="lanes")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    for name in ("start", "check-gates"):
+        p = sub.add_parser(name)
+        p.add_argument("--tasks-dir")
+        p.add_argument("--vault", default=None)
+        p.add_argument("--lanes-root")
+        p.add_argument("--nvm-bin", default=None)
+    sub.add_parser("stop").add_argument("--vault", default=None)
+    sub.add_parser("status").add_argument("--vault", default=None)
+
+    args = parser.parse_args(argv)
+    vault = Path(args.vault).expanduser() if args.vault else _default_vault()
+    if vault is None:
+        print("error: --vault or COMPENDIUM_VAULT required", file=sys.stderr)
+        return 2
+
+    if args.command == "stop":
+        flag_dir = vault / "lanes"
+        flag_dir.mkdir(parents=True, exist_ok=True)
+        (flag_dir / STOP_FLAG).write_text("")
+        return 0
+
+    if args.command == "status":
+        status = vault / "lanes" / STATUS_FILE
+        print(status.read_text() if status.exists() else "no driver state")
+        return 0
+
+    tasks_dir = (
+        Path(args.tasks_dir).expanduser() if args.tasks_dir else vault / "tasks"
+    )
+    lanes_root = (
+        Path(args.lanes_root).expanduser()
+        if args.lanes_root
+        else Path.home() / "projects"
+    )
+
+    if args.command == "start":
+        holder = acquire_start_lock(vault, lanes_root)
+        if holder is not None:
+            print(
+                f"refusing to start: another lanes driver (pid "
+                f"{holder.read_text().strip()}) holds {holder}",
+                file=sys.stderr,
+            )
+            return 1
+        stale_flag = vault / "lanes" / STOP_FLAG
+        if stale_flag.exists():
+            stale_flag.unlink()
+
+    driver = LaneDriver(
+        tasks_dir=tasks_dir,
+        vault_dir=vault,
+        lanes_root=lanes_root,
+        runner=SubprocessRunner(),
+        clock=RealClock(),
+        nvm_bin=args.nvm_bin or discover_nvm_bin(),
+    )
+
+    if args.command == "check-gates":
+        for task_id in driver.check_gates():
+            print(f"reopened: {task_id}")
+        return 0
+
+    while True:
+        driver.tick()
+        if driver.stopped and not driver.lanes:
+            return 0
+        driver.clock.sleep(30)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

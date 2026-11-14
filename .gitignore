@@ -1,3 +1,20 @@
 __pycache__/
 .pytest_cache/
 .venv/
+
+# Data paths (COMPENDIUM_DATA tree and outputs) must never enter git.
+# Patterns match at any depth so a stray copy inside the repo is caught too.
+sources/
+regions/
+text/
+assets/
+web/
+cards/
+ledger/
+units/
+render/
+build/
+gates/
+output/
+jobs.sqlite
+jobs.sqlite-*

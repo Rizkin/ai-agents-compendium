@@ -1,5 +1,5 @@
-# Minimal CI so bin/ci-gate has a completed run to check. forge proposes this as a normal small PR.
-# python3 -m pytest -q is replaced with the project's test command ([projects.<name>].test_cmd).
+# Small and cheap: lint + fast fixture tests only. `local`-marked tests
+# (rendering, Chromium, crawling) are deselected.
 name: ci
 on:
   pull_request:
@@ -10,16 +10,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        if: hashFiles('**/*.py') != ''
+      - uses: astral-sh/setup-uv@v5
         with:
           python-version: "3.12"
-      - uses: actions/setup-node@v4
-        if: hashFiles('package.json') != ''
-        with:
-          node-version: "22"
-      - run: pip install pytest
-        if: hashFiles('**/*.py') != ''
-      - run: npm ci
-        if: hashFiles('package-lock.json') != ''
-      - run: python3 -m pytest -q
+      - run: uv run ruff check .
+      - run: uv run pytest -q -m "not local"
