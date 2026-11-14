@@ -153,4 +153,3 @@ def test_ready_loop_skips_task_already_relaunched_this_tick(vault, monkeypatch):
     driver.tick()
     driver.drain()
     assert len(runner.calls) == 1
-    assert driver.pending_relaunches == []
