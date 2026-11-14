@@ -1,13 +1,8 @@
-"""C-02 spike harness: Chromium-printed page stack proof.
-
-Builds a synthetic HTML page, prints it to PDF via Playwright/Chromium with
-zero margins and backgrounds on, then layers a PyMuPDF text widget on top.
-The proof is read back with pypdfium2.
-"""
-
 from __future__ import annotations
 
 import argparse
+import base64
+import subprocess
 from pathlib import Path
 
 import pymupdf
@@ -20,17 +15,82 @@ VISIBLE_DARK_MAX = 80
 FALLBACK_FILL = (0.93, 0.94, 0.95)
 FALLBACK_TEXT = (0.08, 0.10, 0.16)
 
-PAGE_CSS = """
-@page { size: letter; margin: 0; }
-html, body { margin: 0; background: #0B1020; }
+INTER_FONT_PATH = Path("/usr/share/fonts/opentype/inter/Inter-Regular.otf")
+JETBRAINS_FONT_PATH = Path("/usr/share/fonts/truetype/jetbrains-mono/JetBrainsMono-Regular.ttf")
+DEJAVU_MONO_FONT_PATH = Path("/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf")
+
+FONT_FORMATS = {".ttf": ("font/ttf", "truetype"), ".otf": ("font/otf", "opentype")}
+FONT_FAMILIES = {
+    JETBRAINS_FONT_PATH: "JetBrains Mono",
+    DEJAVU_MONO_FONT_PATH: "DejaVu Sans Mono",
+}
+HEADING_RECT = pymupdf.Rect(54, 52, 560, 118)
+HEADING_TEXT = "page-stack probe\nlane=C-02 stack=chromium+pymupdf+pdfium"
+HEADING_COLOR = (0.91, 0.93, 0.96)
+
+DOT_SOURCE = """
+digraph probe {
+  rankdir=LR;
+  node [shape=box style=rounded fontcolor="#E8ECF4" color="#5A6478" fontname="Inter"];
+  edge [color="#5A6478" fontcolor="#E8ECF4" fontname="Inter"];
+  ingest -> forge [label="synthetic"];
+  forge -> proof [label="fixture"];
+}
 """
 
-SAMPLE_HTML = f"""<!doctype html>
+
+def select_mono_font_path() -> Path:
+    return JETBRAINS_FONT_PATH if JETBRAINS_FONT_PATH.exists() else DEJAVU_MONO_FONT_PATH
+
+
+def _font_face(path: Path) -> str:
+    mime, fmt = FONT_FORMATS[path.suffix]
+    data = base64.b64encode(path.read_bytes()).decode("ascii")
+    family = FONT_FAMILIES[path]
+    return f"@font-face {{ font-family: '{family}'; src: url(data:{mime};base64,{data}) format('{fmt}'); }}"
+
+
+def diagram_svg() -> str:
+    result = subprocess.run(
+        ["dot", "-Tsvg"], input=DOT_SOURCE, text=True, capture_output=True, check=True
+    )
+    return result.stdout
+
+
+def build_sample_html() -> str:
+    mono_path = select_mono_font_path()
+    mono_family = FONT_FAMILIES[mono_path]
+    css = f"""
+@page {{ size: letter; margin: 0; }}
+html, body {{ margin: 0; background: #0B1020; }}
+body {{ color: #E8ECF4; font-family: '{mono_family}', monospace; padding: 54pt; }}
+{_font_face(mono_path)}
+figure {{ margin: 24pt 0; }}
+svg {{ background: transparent; }}
+"""
+    body = f"""
+<figure>{diagram_svg()}</figure>
+<pre>stage=print margins=0 background=on</pre>
+"""
+    return f"""<!doctype html>
 <html>
-<head><meta charset="utf-8"><style>{PAGE_CSS}</style></head>
-<body></body>
+<head><meta charset="utf-8"><style>{css}</style></head>
+<body>{body}</body>
 </html>
 """
+
+
+def stamp_inter_text(pdf_path: Path) -> None:
+    # Chromium turns CFF/OTF fonts into unnamed Type3 on print, so Inter goes
+    # in via PyMuPDF, which embeds it as a named Type0 font.
+    doc = pymupdf.open(pdf_path)
+    page = doc[0]
+    page.insert_font(fontname="Inter", fontfile=str(INTER_FONT_PATH))
+    page.insert_textbox(
+        HEADING_RECT, HEADING_TEXT, fontname="Inter", fontsize=18, color=HEADING_COLOR
+    )
+    doc.save(pdf_path, incremental=True, encryption=pymupdf.PDF_ENCRYPT_KEEP)
+    doc.close()
 
 
 def render_html_to_pdf(html: str, out_path: Path) -> None:
@@ -111,7 +171,8 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="page-stack")
     parser.add_argument("out", type=Path, help="path of the sample PDF to write")
     args = parser.parse_args(argv)
-    render_html_to_pdf(SAMPLE_HTML, args.out)
+    render_html_to_pdf(build_sample_html(), args.out)
+    stamp_inter_text(args.out)
     add_text_widget(args.out)
     return 0
 

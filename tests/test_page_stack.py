@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import pymupdf
 import pypdfium2 as pdfium
 import pytest
@@ -30,6 +32,31 @@ def dark_fixture(tmp_path):
 def field_crop(image):
     left, top, right, bottom = (int(v * RENDER_SCALE) for v in (*FIELD_RECT, ))
     return image.crop((left, top, right, bottom))
+
+
+def test_mono_font_falls_back_to_dejavu(monkeypatch):
+    from compendium.page_stack import DEJAVU_MONO_FONT_PATH, select_mono_font_path
+
+    monkeypatch.setattr(
+        "compendium.page_stack.JETBRAINS_FONT_PATH",
+        Path("/nonexistent/JetBrainsMono-Regular.ttf"),
+    )
+    assert select_mono_font_path() == DEJAVU_MONO_FONT_PATH
+
+
+@pytest.mark.local
+def test_sample_pdf_embeds_fonts_and_diagram_label(tmp_path):
+    out = tmp_path / "sample.pdf"
+    assert main([str(out)]) == 0
+    doc = pymupdf.open(out)
+    text = doc[0].get_text().lower()
+    assert "page-stack probe" in text
+    for label in ("ingest", "forge", "proof"):
+        assert label in text, f"diagram label {label!r} missing from text layer"
+    names = [info[3] for info in doc[0].get_fonts()]
+    assert any("Inter" in name for name in names), names
+    assert any("JetBrains" in name or "DejaVu" in name for name in names), names
+    doc.close()
 
 
 @pytest.mark.local
