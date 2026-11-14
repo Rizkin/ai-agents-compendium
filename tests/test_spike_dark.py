@@ -38,6 +38,18 @@ def test_spike_harness_runs_on_synthetic_book(tmp_path):
     assert metrics["missing_kinds"] == []
 
 
+def test_probe_outside_region_bbox_rejected(tmp_path):
+    from compendium.spike_dark import main
+
+    pdf = build_book(tmp_path / "book.pdf")
+    regions = write_regions(tmp_path / "regions.json")
+    out = tmp_path / "metrics.json"
+    argv = ["--pdf", str(pdf), "--regions", str(regions), "--out", str(out)]
+    assert main(argv + ["--probe", "200,36"]) == 2
+    assert main(argv + ["--probe", "36,73"]) == 2
+    assert not out.exists()
+
+
 def test_baseline_contrast_matches_literals(tmp_path):
     metrics = run_spike(tmp_path)
     text, code = metrics["regions"][0], metrics["regions"][1]
