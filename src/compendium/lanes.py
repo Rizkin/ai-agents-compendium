@@ -26,6 +26,9 @@ class Task:
     tier: int | None
     data_gate: str | None
     path: Path
+    escalations: int = 0
+    needs_user: bool = False
+    blocked_reason: str | None = None
 
 
 @dataclass(frozen=True)
@@ -130,6 +133,8 @@ class LaneDriver:
                     continue
                 if task.id in self.stalled:
                     continue
+                if task.needs_user:
+                    continue
                 if len(self.lanes) >= self.max_concurrent():
                     break
                 if task.tier not in self.tier_caps:
@@ -157,6 +162,14 @@ class LaneDriver:
             lines.append(f"lane{n}: {lane.task.id} (tier {lane.task.tier}) running")
         lines += [f"refused: {r}" for r in self.refusals.values()]
         lines += list(self.stalled.values())
+        needs = [
+            f"- {t.id}: {t.blocked_reason or 'needs user'}"
+            for t in load_tasks(self.tasks_dir)
+            if t.needs_user and t.status == "blocked"
+        ]
+        if needs:
+            lines.append("## Needs you")
+            lines += needs
         return lines
 
     def _write_status_if_due(self) -> None:
@@ -222,6 +235,9 @@ class LaneDriver:
             self._handle_result(lane.task, lane.wait())
 
     def _handle_result(self, task: Task, result: RunResult) -> None:
+        fresh = parse_task_note(task.path)
+        if fresh.needs_user:
+            return
         combined = result.stdout + "\n" + result.stderr
         if result.returncode != 0 and USAGE_LIMIT_RE.search(combined):
             reset = parse_reset_time(combined, self.clock.now())
@@ -230,7 +246,7 @@ class LaneDriver:
                 self.usage_limit_hit = True
                 return
         if result.returncode == 0 and not result.timed_out:
-            if parse_task_note(task.path).status == "todo":
+            if fresh.status == "todo":
                 self.stalled[task.id] = f"{task.id}: exited without status change"
             return
         issue = "timed out" if result.timed_out else "lane failed"
@@ -241,7 +257,7 @@ class LaneDriver:
         """Reopen done Tasks whose gate file now reports FAIL."""
         reopened = []
         for task in load_tasks(self.tasks_dir):
-            if task.status != "done" or not task.data_gate:
+            if task.needs_user or task.status != "done" or not task.data_gate:
                 continue
             gate = read_gate(task.id)
             if gate.status != "FAIL":
@@ -255,7 +271,24 @@ class LaneDriver:
         _update_note(task, "blocked", counts_line=f"gate FAIL counts: {counts}")
         self._escalate(task, "gate FAIL", f"Gate file:\nstatus: FAIL\ncounts: {counts}")
 
-    def _escalate(self, task: Task, issue: str, evidence: str, lane_rc: int | None = None) -> str:
+    def _escalate(self, task: Task, issue: str, evidence: str, lane_rc: int | None = None) -> str | None:
+        fresh = parse_task_note(task.path)
+        if fresh.escalations >= 1:
+            _update_note(
+                fresh,
+                "blocked",
+                needs_user=True,
+                blocked_reason="HARD: failed again after its one Opus decision",
+            )
+            self._write_escalation(
+                task,
+                issue,
+                None,
+                f"{task.id} blocked as hard error",
+                lane_rc=lane_rc,
+                hard=True,
+            )
+            return None
         prompt = (
             f"Task {task.id} {issue} in a build lane.\n"
             f"Task note:\n{task.path.read_text()}\n"
@@ -273,8 +306,18 @@ class LaneDriver:
         except OSError as exc:
             reply = RunResult(returncode=127, stderr=f"escalation failed: {exc}")
         decision = parse_decision(reply.stdout)
-        effect = apply_decision(task, decision)
-        self._write_escalation(task, issue, decision, effect, reply, lane_rc)
+        counted = parse_task_note(task.path)
+        _update_note(counted, counted.status, escalations=counted.escalations + 1)
+        effect = apply_decision(counted, decision)
+        self._write_escalation(
+            task,
+            issue,
+            decision,
+            effect,
+            reply,
+            lane_rc=lane_rc,
+            hard=decision not in ("retry", "re-tier"),
+        )
         return decision
 
     def _write_escalation(
@@ -283,20 +326,25 @@ class LaneDriver:
         issue: str,
         decision: str | None,
         effect: str,
-        reply: RunResult,
+        reply: RunResult | None = None,
         lane_rc: int | None = None,
+        hard: bool = False,
     ) -> None:
         escalations = self.vault_dir / "escalations"
         escalations.mkdir(parents=True, exist_ok=True)
-        shown = decision if decision else "UNPARSEABLE"
         rc_part = f" (lane rc={lane_rc})" if lane_rc is not None else ""
-        lines = [
-            f"issue: {task.id} {issue}{rc_part}",
-            f"decision: {shown} (Opus rc={reply.returncode})",
-        ]
-        if decision == "park" or decision is None:
-            lines.append(f"reason: {parse_decision_reason(reply.stdout)}")
+        lines = [f"issue: {task.id} {issue}{rc_part}"]
+        if reply is None:
+            lines.append("decision: budget spent (Opus not called)")
+            lines.append("reason: one Opus decision already used")
+        else:
+            shown = decision if decision else "UNPARSEABLE"
+            lines.append(f"decision: {shown} (Opus rc={reply.returncode})")
+            if decision == "park" or decision is None:
+                lines.append(f"reason: {parse_decision_reason(reply.stdout)}")
         lines.append(f"effect: {effect}")
+        if hard:
+            lines.append("hard: true")
         (escalations / f"{task.id}.md").write_text("\n".join(lines) + "\n")
 
 
@@ -362,7 +410,13 @@ def parse_decision_reason(stdout: str) -> str:
 
 
 def _update_note(
-    task: Task, status: str, tier: int | None = None, counts_line: str | None = None
+    task: Task,
+    status: str,
+    tier: int | None = None,
+    counts_line: str | None = None,
+    escalations: int | None = None,
+    needs_user: bool | None = None,
+    blocked_reason: str | None = None,
 ) -> None:
     text = task.path.read_text()
     match = _FRONTMATTER.match(text)
@@ -375,7 +429,28 @@ def _update_note(
             line = f"status: {status}"
         elif line.startswith("tier:") and tier is not None:
             line = f"tier: {tier}"
+        elif line.startswith("escalations:") and escalations is not None:
+            line = f"escalations: {escalations}"
+        elif line.startswith("needs_user:") and needs_user is not None:
+            line = f"needs_user: {'true' if needs_user else 'false'}"
+        elif line.startswith("blocked_reason:") and blocked_reason is not None:
+            line = f'blocked_reason: "{blocked_reason}"'
         lines.append(line)
+    missing = []
+    if escalations is not None and not any(
+        line.startswith("escalations:") for line in lines
+    ):
+        missing.append(f"escalations: {escalations}")
+    if needs_user is not None and not any(
+        line.startswith("needs_user:") for line in lines
+    ):
+        missing.append(f"needs_user: {'true' if needs_user else 'false'}")
+    if blocked_reason is not None and not any(
+        line.startswith("blocked_reason:") for line in lines
+    ):
+        missing.append(f'blocked_reason: "{blocked_reason}"')
+    if missing:
+        lines[-1:-1] = missing
     if counts_line:
         body = body.rstrip("\n") + f"\n\n{counts_line}\n"
     task.path.write_text("\n".join(lines) + "\n" + body)
@@ -389,17 +464,17 @@ def apply_decision(task: Task, decision: str | None) -> str:
         new_tier = OPPOSITE_TIER.get(task.tier)
         _update_note(task, "todo", tier=new_tier)
         return f"{task.id} re-tiered to {new_tier}"
+    word = decision if decision else "unparseable"
+    _update_note(
+        task, "blocked", needs_user=True, blocked_reason=f"HARD: Opus decided {word}"
+    )
     if decision == "split":
-        _update_note(task, "blocked")
-        return f"{task.id} parked as blocked pending split into new Tasks"
+        return f"{task.id} blocked as hard error pending split into new Tasks"
     if decision == "re-spec":
-        _update_note(task, "blocked")
-        return f"{task.id} parked as blocked pending re-spec within section 11"
+        return f"{task.id} blocked as hard error pending re-spec within section 11"
     if decision == "park":
-        _update_note(task, "parked")
-        return f"{task.id} parked"
-    _update_note(task, "parked")
-    return f"{task.id} parked; decision unparseable"
+        return f"{task.id} parked as hard error"
+    return f"{task.id} blocked as hard error; decision unparseable"
 
 
 @dataclass
@@ -452,6 +527,7 @@ def _task_id(path: Path, fields: dict[str, str]) -> str:
 def parse_task_note(path: Path) -> Task:
     fields = _frontmatter_fields(path.read_text())
     tier_raw = fields.get("tier", "")
+    escalations_raw = fields.get("escalations", "")
     return Task(
         id=_task_id(path, fields),
         status=fields.get("status", ""),
@@ -459,6 +535,9 @@ def parse_task_note(path: Path) -> Task:
         tier=int(tier_raw) if tier_raw.isdigit() else None,
         data_gate=_unquote(fields.get("data_gate", "")) or None,
         path=path,
+        escalations=int(escalations_raw) if escalations_raw.isdigit() else 0,
+        needs_user=fields.get("needs_user", "").lower() == "true",
+        blocked_reason=_unquote(fields.get("blocked_reason", "")) or None,
     )
 
 

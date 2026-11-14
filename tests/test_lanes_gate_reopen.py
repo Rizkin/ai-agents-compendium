@@ -40,7 +40,8 @@ def test_tick_reopens_failed_gate_before_dependent_launches(vault, data_root):
     driver.drain()
     assert not any("/forge next" in call[0][-1] for call in runner.calls)
     note = (tasks / "C-04.md").read_text()
-    assert "status: parked" in note
+    assert "status: blocked" in note
+    assert "needs_user: true" in note
     assert "gate FAIL counts" in note
 
 

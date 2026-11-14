@@ -40,7 +40,7 @@ def test_lane_runner_exception_escalates_and_does_not_stop_other_lanes(vault):
     assert "status: todo" in (tasks / "C-02.md").read_text()
 
 
-def test_lane_runner_exception_keeps_driver_launching_next_tick(vault):
+def test_lane_runner_exception_second_tick_hard_blocks_without_opus(vault):
     tmp_path, tasks, lanes_root = vault
     write_task(tasks, "C-01", tier=2)
     write_task(tasks, "C-02", tier=2)
@@ -51,7 +51,11 @@ def test_lane_runner_exception_keeps_driver_launching_next_tick(vault):
     driver.drain()
     driver.tick()
     driver.drain()
-    assert len(runner.calls) == 8
+    assert len(runner.calls) == 6
+    for task_id in ("C-01", "C-02"):
+        note = (tasks / f"{task_id}.md").read_text()
+        assert "status: blocked" in note
+        assert 'blocked_reason: "HARD: failed again after its one Opus decision"' in note
 
 
 class AllExplodeRunner:
@@ -68,7 +72,9 @@ def test_escalation_runner_exception_does_not_propagate(vault):
     driver.drain()
     escalation = (tmp_path / "escalations" / "C-01.md").read_text()
     assert "UNPARSEABLE" in escalation
-    assert "status: parked" in (tasks / "C-01.md").read_text()
+    note = (tasks / "C-01.md").read_text()
+    assert "status: blocked" in note
+    assert "needs_user: true" in note
 
 
 def test_timeout_kills_grandchild(tmp_path):
