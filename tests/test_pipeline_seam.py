@@ -759,6 +759,37 @@ def test_restart_restores_a_persisted_quota_pause(tmp_path, monkeypatch):
     )
 
 
+def test_run_stops_with_a_clear_status_when_no_route_can_run_queued_jobs(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setenv("COMPENDIUM_DATA", str(tmp_path / "data"))
+    clock = FakeClock()
+    routes = make_routes(tmp_path, tools_off="false", sandbox='""')
+    pool_cfg = make_pool_config(tmp_path, worker_routes=("haiku",))
+    store = make_store(tmp_path)
+    key = store.enqueue(stage="s1", job_type="synth", prompt_version="v1",
+                        prompt="@OK@ synthetic job", inputs={"n": 1})
+    from compendium.pipeline.pool import Pool, load_pool_config
+    from compendium.pipeline.runner import Runner
+    from compendium.routes import load_routes
+
+    pool = Pool(load_routes(routes), load_pool_config(pool_cfg),
+                FakeRouteRunner(clock), clock, store=store)
+    runner = Runner(store, pool, clock, "s1", status_path=None)
+    outcome = {}
+    thread = threading.Thread(target=lambda: outcome.update(runner.run()), daemon=True)
+    thread.start()
+    thread.join(timeout=10)
+    assert not thread.is_alive(), (
+        "the runner polled forever with no route able to run any queued job"
+    )
+    assert outcome["blocked"]
+    assert "no eligible route" in outcome["blocked"]
+    assert store.state(key) == "queued"
+    gate = json.loads((tmp_path / "data" / "gates" / "s1.json").read_text())
+    assert gate["status"] == "FAIL"
+
+
 def test_killed_run_resumes_without_loss_or_double_run(tmp_path, monkeypatch):
     monkeypatch.setenv("COMPENDIUM_DATA", str(tmp_path / "data"))
     monkeypatch.setenv("FAKE_ROUTE_RECORD", str(tmp_path / "argv.jsonl"))
