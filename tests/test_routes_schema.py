@@ -44,6 +44,14 @@ def test_committed_config_loads_the_five_routes_and_drops_command_code():
     assert "command-code" not in routes
 
 
+def test_opencode_probe_argv_carries_spec_model():
+    route = load_routes(REPO_CONFIG)["opencode"]
+    assert route.model == "opencode-go/deepseek-v4.1-flash"
+    assert "-m" in route.argv
+    assert route.argv[route.argv.index("-m") + 1] == route.model
+    assert route.model in route.argv
+
+
 def test_committed_routes_have_usable_probe_fields():
     routes = load_routes(REPO_CONFIG)
     for route in routes.values():
