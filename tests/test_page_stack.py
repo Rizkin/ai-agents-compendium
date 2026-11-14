@@ -2,7 +2,15 @@ import pymupdf
 import pypdfium2 as pdfium
 import pytest
 
-from compendium.page_stack import FIELD_RECT, add_text_widget, fill_field, main
+from compendium.page_stack import (
+    FIELD_NAME,
+    FIELD_RECT,
+    add_text_widget,
+    ensure_field_visible,
+    field_is_visible,
+    fill_field,
+    main,
+)
 
 DARK = (11, 16, 32)
 DARK_FILL = tuple(v / 255 for v in DARK)
@@ -67,3 +75,29 @@ def test_typed_value_visible_after_fill(tmp_path):
     dark, light = crop.getextrema()
     assert dark < 80
     assert light > 200
+
+
+def restyle_widget(pdf_path, fill, text_color):
+    doc = pymupdf.open(pdf_path)
+    for widget in doc[0].widgets():
+        if widget.field_name == FIELD_NAME:
+            widget.fill_color = fill
+            widget.text_color = text_color
+            widget.update()
+    doc.save(pdf_path, incremental=True, encryption=pymupdf.PDF_ENCRYPT_KEEP)
+    doc.close()
+
+
+@pytest.mark.local
+def test_widget_fallback_restores_visibility(tmp_path):
+    out = dark_fixture(tmp_path)
+    add_text_widget(out)
+    restyle_widget(out, DARK_FILL, DARK_FILL)
+    assert field_is_visible(out) is False
+    assert ensure_field_visible(out) is True
+    pdf = pdfium.PdfDocument(out)
+    pdf.init_forms()
+    image = pdf[0].render(scale=RENDER_SCALE, may_draw_forms=True).to_pil().convert("L")
+    dark, light = field_crop(image).getextrema()
+    assert light > 200
+    assert dark < 80
