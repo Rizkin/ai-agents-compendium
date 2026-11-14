@@ -14,7 +14,7 @@ sandbox = ""
 quota_pattern = "usage limit"
 reset_pattern = 'resets?\s+(?:at\s+)?(\d{1,2}:\d{2})'
 available = true
-notes = "live probe 2026-11-14: auth ok, JSON valid, returncode 0, 20.1s latency; stdin prompt confirmed; wrapper tools-off and single-turn flags UNVERIFIED"
+notes = "live probe 2026-11-14: auth ok, JSON valid, returncode 0; stdin prompt confirmed; wrapper tools-off and single-turn flags UNVERIFIED"
 
 [opencode]
 name = "opencode"
@@ -44,7 +44,7 @@ sandbox = ""
 quota_pattern = "usage limit"
 reset_pattern = 'resets?\s+(?:at\s+)?(\d{1,2}:\d{2})'
 available = true
-notes = "live probe 2026-11-14: auth ok, JSON valid, returncode 0, 11.1s latency; stdin prompt confirmed; GPT-6 Astra slug UNRESOLVED, gpt-6.1-sol kept until found"
+notes = "live probe 2026-11-14: auth ok, JSON valid, returncode 0; stdin prompt confirmed; GPT-6 Astra slug UNRESOLVED, gpt-6.1-sol kept until found"
 
 [opus]
 name = "opus"
@@ -59,7 +59,7 @@ sandbox = ""
 quota_pattern = "usage limit"
 reset_pattern = 'resets?\s+(?:at\s+)?(\d{1,2}:\d{2})'
 available = true
-notes = "live probe 2026-11-14: auth ok, JSON valid, returncode 0, 17.2s latency; configured argv ran as written; tools-off flag UNVERIFIED"
+notes = "live probe 2026-11-14: auth ok, JSON valid, returncode 0; configured argv ran as written; tools-off flag UNVERIFIED"
 
 [haiku]
 name = "haiku"
@@ -74,4 +74,4 @@ sandbox = ""
 quota_pattern = "usage limit"
 reset_pattern = 'resets?\s+(?:at\s+)?(\d{1,2}:\d{2})'
 available = true
-notes = "live probe 2026-11-14: auth ok, JSON valid, returncode 0, 7.0s latency; configured argv ran as written; tools-off flag UNVERIFIED"
+notes = "live probe 2026-11-14: auth ok, JSON valid, returncode 0; configured argv ran as written; tools-off flag UNVERIFIED"
