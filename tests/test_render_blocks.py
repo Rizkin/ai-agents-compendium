@@ -85,6 +85,61 @@ def test_single_block_renders_its_type_label_and_body(tmp_path):
     assert "Synthetic added note for testing." in text
 
 
+@pytest.mark.local
+def test_original_block_renders_book_and_page(tmp_path):
+    out = tmp_path / "original.pdf"
+    render.blocks(
+        [Block("ORIGINAL", body="Synthetic claim quoted for testing.", book="Example Source Alpha", page=42)],
+        out,
+    )
+    pdf = pdfium.PdfDocument(out)
+    text = pdf[0].get_textpage().get_text_range()
+    pdf.close()
+    assert "Example Source Alpha" in text
+    assert "42" in text
+
+
+@pytest.mark.local
+def test_current_state_block_renders_url_and_date(tmp_path):
+    out = tmp_path / "current-state.pdf"
+    render.blocks(
+        [
+            Block(
+                "CURRENT STATE",
+                body="Synthetic current-state note for testing.",
+                url="https://example.invalid/state",
+                date="2026-01-31",
+            )
+        ],
+        out,
+    )
+    pdf = pdfium.PdfDocument(out)
+    text = pdf[0].get_textpage().get_text_range()
+    pdf.close()
+    assert "https://example.invalid/state" in text
+    assert "2026-01-31" in text
+
+
+@pytest.mark.local
+def test_web_supplement_block_renders_all_urls(tmp_path):
+    out = tmp_path / "web.pdf"
+    render.blocks(
+        [
+            Block(
+                "WEB SUPPLEMENT",
+                body="Synthetic web note for testing.",
+                urls=("https://example.invalid/a", "https://example.invalid/b"),
+            )
+        ],
+        out,
+    )
+    pdf = pdfium.PdfDocument(out)
+    text = pdf[0].get_textpage().get_text_range()
+    pdf.close()
+    assert "https://example.invalid/a" in text
+    assert "https://example.invalid/b" in text
+
+
 def fixture_blocks():
     return [
         Block("ORIGINAL", body="Synthetic claim quoted for testing.", book="Example Source Alpha", page=42),
