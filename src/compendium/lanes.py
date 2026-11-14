@@ -495,3 +495,7 @@ def main(argv: list[str] | None = None) -> int:
         if driver.stopped and not driver.lanes:
             return 0
         driver.clock.sleep(30)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
