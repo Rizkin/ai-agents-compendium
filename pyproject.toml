@@ -3,10 +3,17 @@ name = "compendium"
 version = "0.1.0"
 description = "ai-agents-compendium bootstrap: config loader, lanes driver, leak scan"
 requires-python = ">=3.12"
-dependencies = []
+dependencies = [
+    "pdfplumber>=0.11.10",
+    "pypdf>=7.1.0",
+]
 
 [dependency-groups]
-dev = ["pytest>=8", "ruff>=0.8"]
+dev = [
+    "pytest>=8",
+    "reportlab>=5.1.0",
+    "ruff>=0.8",
+]
 
 [build-system]
 requires = ["hatchling"]
