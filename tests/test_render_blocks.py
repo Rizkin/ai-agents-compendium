@@ -140,6 +140,17 @@ def test_web_supplement_block_renders_all_urls(tmp_path):
     assert "https://example.invalid/b" in text
 
 
+@pytest.mark.local
+def test_label_only_block_page_carries_label_and_body_and_nothing_else(tmp_path):
+    out = tmp_path / "delta.pdf"
+    body = "Synthetic mechanism change for testing."
+    render.blocks([Block("DELTA", body=body)], out)
+    pdf = pdfium.PdfDocument(out)
+    text = " ".join(pdf[0].get_textpage().get_text_range().split())
+    pdf.close()
+    assert text == "DELTA " + body
+
+
 def fixture_blocks():
     return [
         Block("ORIGINAL", body="Synthetic claim quoted for testing.", book="Example Source Alpha", page=42),
