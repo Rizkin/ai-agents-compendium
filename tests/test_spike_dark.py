@@ -7,14 +7,19 @@ from synthetic_pdf import build_book, write_regions
 CONTRAST_TOL = 0.01
 
 
-def run_spike(tmp_path, regions=None):
+def run_spike(tmp_path, regions=None, variant=None, probes=None):
     pdf = build_book(tmp_path / "book.pdf")
     regions = write_regions(tmp_path / "regions.json", regions=regions)
     out = tmp_path / "metrics.json"
 
     from compendium.spike_dark import main
 
-    rc = main(["--pdf", str(pdf), "--regions", str(regions), "--out", str(out)])
+    argv = ["--pdf", str(pdf), "--regions", str(regions), "--out", str(out)]
+    if variant:
+        argv += ["--variant", variant]
+    for p in probes or []:
+        argv += ["--probe", p]
+    rc = main(argv)
     assert rc == 0
     return json.loads(out.read_text())
 
@@ -69,6 +74,27 @@ def test_variant_a_difference_probes(tmp_path):
     assert raster["variants"]["a"]["probes"] == [
         [20.0, 36.0, [0, 0, 0]],
         [56.0, 20.0, [0, 255, 255]],
+    ]
+
+
+def test_step_c_lighten_probes_keep_light(tmp_path):
+    metrics = run_spike(
+        tmp_path, variant="keep_light", probes=["20,36", "56,20", "88,20"]
+    )
+    raster = metrics["regions"][2]
+    assert raster["variants"]["keep_light"]["probes"] == [
+        [20.0, 36.0, [16, 24, 48]],
+        [56.0, 20.0, [255, 24, 48]],
+        [88.0, 20.0, [16, 24, 255]],
+    ]
+
+
+def test_step_c_lighten_probes_invert(tmp_path):
+    metrics = run_spike(tmp_path, variant="invert", probes=["20,36", "56,20"])
+    raster = metrics["regions"][2]
+    assert raster["variants"]["invert"]["probes"] == [
+        [20.0, 36.0, [16, 24, 48]],
+        [56.0, 20.0, [16, 255, 255]],
     ]
 
 

@@ -228,6 +228,8 @@ def _region_metrics(path, region, scale, requested, probes):
             layers.append((x0, y0, x1, y1, WHITE, "Difference"))
         if "b" in steps or "ab" in steps:
             layers.extend((f[0], f[1], f[2], f[3], WHITE, "Difference") for f in boxes)
+        if "c" in steps:
+            layers.append((x0, y0, x1, y1, NAVY, "Lighten"))
         pixels, width, height = _render(path, region["page"], bbox, scale, layers)
         sampled = []
         for px, py in probes:
