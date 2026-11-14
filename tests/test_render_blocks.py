@@ -29,6 +29,39 @@ BLOCK_LABELS = (
 )
 
 
+def test_block_rejects_unknown_type():
+    with pytest.raises(ValueError):
+        Block("IMAGINED", body="Synthetic body for testing.")
+
+
+def test_block_rejects_original_without_book_and_page():
+    with pytest.raises(ValueError):
+        Block("ORIGINAL", body="Synthetic body for testing.", book="Example Source Alpha")
+    with pytest.raises(ValueError):
+        Block("ORIGINAL", body="Synthetic body for testing.", page=42)
+
+
+def test_block_rejects_current_state_without_url_and_date():
+    with pytest.raises(ValueError):
+        Block("CURRENT STATE", body="Synthetic body for testing.", url="https://example.invalid/s")
+    with pytest.raises(ValueError):
+        Block("CURRENT STATE", body="Synthetic body for testing.", date="2026-01-31")
+
+
+def test_block_rejects_web_supplement_without_urls():
+    with pytest.raises(ValueError):
+        Block("WEB SUPPLEMENT", body="Synthetic body for testing.", urls=())
+
+
+def test_label_only_block_rejects_extra_fields():
+    with pytest.raises(ValueError):
+        Block("DELTA", body="Synthetic body for testing.", book="Example Source Alpha")
+    with pytest.raises(ValueError):
+        Block("PARTIAL", body="Synthetic body for testing.", date="2026-01-31")
+    with pytest.raises(ValueError):
+        Block("UNVERIFIED", body="Synthetic body for testing.", urls=("https://example.invalid/c",))
+
+
 def test_palette_holds_exactly_the_eight_brief_tokens():
     assert PALETTE.background == "#0B1020"
     assert PALETTE.panels == "#192339"
