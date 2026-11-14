@@ -5,6 +5,7 @@ import pytest
 from synthetic_pdf import build_book, write_regions
 
 CONTRAST_TOL = 0.01
+FIDELITY_TOL = 0.0005
 
 
 def run_spike(tmp_path, regions=None, variant=None, probes=None):
@@ -75,6 +76,23 @@ def test_variant_a_difference_probes(tmp_path):
         [20.0, 36.0, [0, 0, 0]],
         [56.0, 20.0, [0, 255, 255]],
     ]
+
+
+def test_figure_fidelity_matches_literals(tmp_path):
+    metrics = run_spike(tmp_path)
+    raster, vector = metrics["regions"][2], metrics["regions"][3]
+    assert raster["variants"]["invert"]["figure_fidelity"] == pytest.approx(
+        0.1575, abs=FIDELITY_TOL
+    )
+    assert raster["variants"]["keep_light"]["figure_fidelity"] == pytest.approx(
+        0.9634, abs=FIDELITY_TOL
+    )
+    assert vector["variants"]["invert"]["figure_fidelity"] == pytest.approx(
+        0.0680, abs=FIDELITY_TOL
+    )
+    assert vector["variants"]["keep_light"]["figure_fidelity"] == pytest.approx(
+        0.0680, abs=FIDELITY_TOL
+    )
 
 
 def test_variant_contrast_matches_literals(tmp_path):

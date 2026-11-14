@@ -179,11 +179,28 @@ def _text_contrast(pixels, width, height):
     return _contrast_ratio(max(candidates, key=lambda c: _contrast_ratio(c, background)), background)
 
 
-def _baseline(path, region, scale):
-    pixels, width, height = _render(path, region["page"], region["bbox"], scale)
-    if region["kind"] not in TEXT_KINDS:
-        return {"text_contrast_ratio": None}
-    return {"text_contrast_ratio": _text_contrast(pixels, width, height)}
+def _fidelity(base, stacked, width, height, box, clip_origin, scale):
+    ox, oy = clip_origin
+    col0 = max(0, round((box[0] - ox) * scale))
+    col1 = min(width, round((box[2] - ox) * scale))
+    row0 = max(0, height - round((box[3] - oy) * scale))
+    row1 = min(height, height - round((box[1] - oy) * scale))
+    total = 0
+    for row in range(row0, row1):
+        for col in range(col0, col1):
+            i = row * width + col
+            total += sum(abs(a - b) for a, b in zip(base[i], stacked[i]))
+    n = max(1, (col1 - col0) * (row1 - row0) * 3)
+    return round(1 - total / n / 255, 4)
+
+
+def _union(boxes):
+    return [
+        min(b[0] for b in boxes),
+        min(b[1] for b in boxes),
+        max(b[2] for b in boxes),
+        max(b[3] for b in boxes),
+    ]
 
 
 def _open_doc(path):
@@ -221,6 +238,15 @@ def _region_metrics(path, region, scale, requested, probes):
         boxes = _figure_boxes(page.raw, bbox)
     finally:
         doc.close()
+    base, width, height = _render(path, region["page"], bbox, scale)
+    baseline = {"text_contrast_ratio": None}
+    if region["kind"] in TEXT_KINDS:
+        baseline["text_contrast_ratio"] = _text_contrast(base, width, height)
+    fid_box = None
+    if region["kind"] == "raster_figure" and boxes:
+        fid_box = _union(boxes)
+    elif region["kind"] == "vector_diagram":
+        fid_box = list(bbox)
     variants = {}
     for name, steps in requested:
         layers = []
@@ -236,20 +262,26 @@ def _region_metrics(path, region, scale, requested, probes):
             col = round((px - x0) * scale)
             row = height - 1 - round((py - y0) * scale)
             sampled.append([px, py, list(pixels[row * width + col])])
-        variants[name] = {
+        entry = {
             "text_contrast_ratio": (
                 _text_contrast(pixels, width, height)
                 if region["kind"] in TEXT_KINDS
                 else None
             ),
+            "figure_fidelity": None,
             "probes": sampled,
         }
+        if fid_box is not None and name in VARIANT_STEPS:
+            entry["figure_fidelity"] = _fidelity(
+                base, pixels, width, height, fid_box, (x0, y0), scale
+            )
+        variants[name] = entry
     return {
         "kind": region["kind"],
         "page": region["page"],
         "bbox": bbox,
         "figure_boxes": boxes,
-        "baseline": _baseline(path, region, scale),
+        "baseline": baseline,
         "variants": variants,
     }
 
