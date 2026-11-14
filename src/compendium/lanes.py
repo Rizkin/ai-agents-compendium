@@ -163,7 +163,92 @@ class LaneDriver:
             self._handle_result(lane.task, lane.future.result())
 
     def _handle_result(self, task: Task, result: RunResult) -> None:
-        del task, result  # escalation lands in the next slice
+        if result.returncode == 0 and not result.timed_out:
+            return
+        self._escalate(task, result, issue="timed out" if result.timed_out else "lane failed")
+
+    def _escalate(self, task: Task, result: RunResult, issue: str) -> str:
+        session_log = (result.stdout + "\n" + result.stderr).strip()[-4000:]
+        prompt = (
+            f"Task {task.id} {issue} in a build lane.\n"
+            f"Task note:\n{task.path.read_text()}\n"
+            f"Session log (tail):\n{session_log}\n"
+            "Reply with exactly one decision word: retry, re-tier, split, "
+            "re-spec, park."
+        )
+        reply = self.runner.run(
+            ["claude", "-p", "--model", "opus", prompt],
+            self.vault_dir,
+            self.child_env(),
+            ESCALATION_TIMEOUT_S,
+        )
+        decision = parse_decision(reply.stdout)
+        effect = apply_decision(task, decision)
+        self._write_escalation(task, issue, decision, effect, reply)
+        return decision
+
+    def _write_escalation(
+        self, task: Task, issue: str, decision: str, effect: str, reply: RunResult
+    ) -> None:
+        escalations = self.vault_dir / "escalations"
+        escalations.mkdir(parents=True, exist_ok=True)
+        shown = decision if decision else "UNPARSEABLE"
+        lines = [
+            f"issue: {task.id} {issue} (rc={reply.returncode})",
+            f"decision: {shown} (Opus)",
+            f"effect: {effect}",
+        ]
+        (escalations / f"{task.id}.md").write_text("\n".join(lines) + "\n")
+
+
+DECISIONS = ("retry", "re-tier", "split", "re-spec", "park")
+ESCALATION_TIMEOUT_S = 1800.0
+OPPOSITE_TIER = {2: 3, 3: 2}
+
+
+def parse_decision(stdout: str) -> str | None:
+    lowered = stdout.lower()
+    for word in DECISIONS:
+        if re.search(rf"\b{re.escape(word)}\b", lowered):
+            return word
+    return None
+
+
+def _update_note(task: Task, status: str, tier: int | None = None) -> None:
+    text = task.path.read_text()
+    match = _FRONTMATTER.match(text)
+    if not match:
+        return
+    head, body = text[: match.end()], text[match.end() :]
+    lines = []
+    for line in head.splitlines():
+        if line.startswith("status:"):
+            line = f"status: {status}"
+        elif line.startswith("tier:") and tier is not None:
+            line = f"tier: {tier}"
+        lines.append(line)
+    task.path.write_text("\n".join(lines) + "\n" + body)
+
+
+def apply_decision(task: Task, decision: str | None) -> str:
+    if decision == "retry":
+        _update_note(task, "todo")
+        return f"{task.id} returned to todo"
+    if decision == "re-tier":
+        new_tier = OPPOSITE_TIER.get(task.tier)
+        _update_note(task, "todo", tier=new_tier)
+        return f"{task.id} re-tiered to {new_tier}"
+    if decision == "split":
+        _update_note(task, "blocked")
+        return f"{task.id} parked as blocked pending split into new Tasks"
+    if decision == "re-spec":
+        _update_note(task, "blocked")
+        return f"{task.id} parked as blocked pending re-spec within section 11"
+    if decision == "park":
+        _update_note(task, "parked")
+        return f"{task.id} parked"
+    _update_note(task, "blocked")
+    return f"{task.id} blocked; Opus reply had no decision word"
 
 
 @dataclass
