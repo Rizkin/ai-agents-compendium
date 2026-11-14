@@ -36,7 +36,7 @@ requires-dist = [
     { name = "pillow", specifier = ">=10" },
     { name = "playwright", specifier = ">=1.49" },
     { name = "pymupdf", specifier = ">=1.25" },
-    { name = "pypdfium2", specifier = ">=4" },
+    { name = "pypdfium2", specifier = ">=5" },
 ]
 
 [package.metadata.requires-dev]
