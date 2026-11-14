@@ -33,3 +33,19 @@ def test_outline_leaves_anchor_to_page_and_y(tmp_path):
         assert a.method == "outline"
         assert abs(a.y - expected_y) <= Y_TOLERANCE
     assert [a.leaf_index for a in anchors] == [0, 1, 2]
+
+
+def test_running_header_repeating_leaf_title_is_not_the_anchor(tmp_path):
+    pdf = tmp_path / "book.pdf"
+    make_book(
+        pdf,
+        pages=3,
+        header_text="Heading A",
+        headings=[(0, "Heading A", 100)],
+        outline=[("Heading A", 0, 0, None)],
+    )
+    outline = read_outline(pdf)
+    anchors, misses = anchor(pdf, outline)
+    assert misses == []
+    assert anchors[0].page == 0
+    assert abs(anchors[0].y - 100) <= Y_TOLERANCE

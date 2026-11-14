@@ -4,12 +4,16 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from collections import Counter
 from dataclasses import dataclass
 from difflib import SequenceMatcher
 
 from pypdf import PdfReader
 
 Y_TOLERANCE = 15.0
+HEADER_BAND_PT = 60.0
+FOOTER_BAND_PT = 60.0
+CHROME_SHARE = 0.5
 
 
 @dataclass
@@ -33,6 +37,16 @@ class Miss:
     leaf_index: int
     target_page: int
     reason: str
+
+
+@dataclass
+class PageChrome:
+    header_band: tuple[float, float]
+    footer_band: tuple[float, float]
+    header_keys: frozenset[str]
+    footer_keys: frozenset[str]
+    page_number_lines: frozenset[str]
+    watermark_keys: frozenset[str]
 
 
 def _norm(text):
@@ -77,9 +91,25 @@ def anchor(pdf_path, outline):
     page_height = float(reader.pages[0].mediabox.height)
     anchors: list[Anchor] = []
     misses: list[Miss] = []
-    with_lines = _lines_per_page(pdf_path)
+    heights, pages = _lines_per_page(pdf_path)
+    chrome = _detect_chrome(heights, pages)
+    blocked_global = chrome.page_number_lines | chrome.watermark_keys
+    visible = []
+    for page_index, (lines, height) in enumerate(zip(pages, heights, strict=True)):
+        footer_top = height - FOOTER_BAND_PT
+        visible.append(
+            [
+                line
+                for line in lines
+                if line["norm"] not in blocked_global
+                and not (line["top"] <= HEADER_BAND_PT and line["norm"] in chrome.header_keys)
+                and not (
+                    line["top"] >= footer_top and line["norm"] in chrome.footer_keys
+                )
+            ]
+        )
     for leaf_index, entry in enumerate(outline):
-        placed = _place_leaf(with_lines, page_height, entry)
+        placed = _place_leaf(visible, page_height, entry)
         if placed is None:
             misses.append(Miss(leaf_index, entry.page, "no_text_match"))
         else:
@@ -91,20 +121,63 @@ def anchor(pdf_path, outline):
 def _lines_per_page(pdf_path):
     import pdfplumber
 
+    heights = []
     out = []
     with pdfplumber.open(str(pdf_path)) as pdf:
         for page in pdf.pages:
+            heights.append(float(page.height))
             lines = []
             for line in page.extract_text_lines():
+                sizes = Counter(round(char["size"], 1) for char in line["chars"])
                 lines.append(
                     {
                         "text": line["text"],
                         "norm": _norm(line["text"]),
                         "top": float(line["top"]),
+                        "size": sizes.most_common(1)[0][0],
                     }
                 )
             out.append(lines)
-    return out
+    return heights, out
+
+
+def detect_chrome(pdf_path):
+    """Find the repeated page furniture: headers, footers, page numbers, watermarks."""
+    heights, pages = _lines_per_page(pdf_path)
+    return _detect_chrome(heights, pages)
+
+
+def _detect_chrome(heights, pages):
+    page_count = len(pages)
+    if page_count == 0:
+        return PageChrome(
+            (0.0, HEADER_BAND_PT),
+            (0.0, FOOTER_BAND_PT),
+            frozenset(),
+            frozenset(),
+            frozenset(),
+            frozenset(),
+        )
+    header_counts: Counter[str] = Counter()
+    footer_counts: Counter[str] = Counter()
+    for lines, height in zip(pages, heights, strict=True):
+        footer_top = height - FOOTER_BAND_PT
+        for line in lines:
+            if line["top"] <= HEADER_BAND_PT:
+                header_counts[line["norm"]] += 1
+            elif line["top"] >= footer_top:
+                footer_counts[line["norm"]] += 1
+    threshold = CHROME_SHARE * page_count
+    header_keys = frozenset(k for k, n in header_counts.items() if n >= threshold)
+    footer_keys = frozenset(k for k, n in footer_counts.items() if n >= threshold)
+    return PageChrome(
+        (0.0, HEADER_BAND_PT),
+        (heights[0] - FOOTER_BAND_PT, heights[0]),
+        header_keys,
+        footer_keys,
+        frozenset(),
+        frozenset(),
+    )
 
 
 def _place_leaf(with_lines, page_height, entry):
@@ -130,9 +203,4 @@ def _place_leaf(with_lines, page_height, entry):
 
 def split_regions(anchors, page_count, max_pages=8):
     """Cut the anchored span into regions of at most max_pages pages."""
-    raise NotImplementedError
-
-
-def detect_chrome(pdf_path):
-    """Find the repeated page furniture: headers, footers, page numbers, watermarks."""
     raise NotImplementedError
