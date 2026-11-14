@@ -4,7 +4,7 @@ import pymupdf
 import pypdfium2 as pdfium
 import pytest
 
-import compendium.page_stack as page_stack
+from compendium import page_stack
 from compendium.page_stack import (
     FALLBACK_FILL,
     FALLBACK_TEXT,
@@ -169,9 +169,6 @@ def test_typed_text_needs_contrast_against_fill(tmp_path):
 
 
 def force_dark_ink(pdf_path):
-    # pymupdf's Widget API cannot reliably change rendered field ink, so build
-    # the invisible typed-value state at the object level: dark fill and dark
-    # text with the appearance stream dropped, forcing pdfium to regenerate.
     doc = pymupdf.open(pdf_path)
     (widget,) = [w for w in doc[0].widgets() if w.field_name == FIELD_NAME]
     dark = "0.043 0.063 0.125"

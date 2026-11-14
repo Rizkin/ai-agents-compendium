@@ -89,8 +89,6 @@ svg {{ background: transparent; }}
 
 
 def stamp_inter_text(pdf_path: Path, heading_font: tuple[Path, str]) -> None:
-    # Chromium turns CFF/OTF fonts into unnamed Type3 on print, so Inter goes
-    # in via PyMuPDF, which embeds it as a named Type0 font.
     doc = pymupdf.open(pdf_path)
     page = doc[0]
     page.insert_font(fontname="heading", fontfile=str(heading_font[0]))
@@ -176,9 +174,6 @@ def _pdf_color(color: tuple[float, float, float]) -> str:
 
 
 def _restyle_field_ink(doc: pymupdf.Document, xref: int, fill: str, text: str) -> None:
-    # pymupdf 2.1 regenerates widget appearance from its own parsed state, so
-    # Widget.text_color assignments do not reach the rendered ink. pdfium does
-    # honour /MK, /DA and rebuilds a deleted /AP, so write those directly.
     doc.xref_set_key(xref, "MK", f"<</BC[{text}]/BG[{fill}]>>")
     doc.xref_set_key(xref, "DA", pymupdf.get_pdf_str(f"{text} rg /Helv 10 Tf"))
     doc.xref_set_key(xref, "AP", "null")
