@@ -12,6 +12,7 @@ from pypdf import PdfReader
 
 Y_TOLERANCE = 15.0
 MATCH_RATIO = 0.9
+HEADING_MIN_DELTA = 2.0
 HEADER_BAND_PT = 60.0
 FOOTER_BAND_PT = 60.0
 CHROME_SHARE = 0.5
@@ -103,21 +104,9 @@ def anchor(pdf_path, outline):
     misses: list[Miss] = []
     heights, pages = _lines_per_page(pdf_path)
     chrome = _detect_chrome(heights, pages)
-    blocked_global = chrome.page_number_lines | chrome.watermark_keys
-    visible = []
-    for page_index, (lines, height) in enumerate(zip(pages, heights, strict=True)):
-        footer_top = height - FOOTER_BAND_PT
-        visible.append(
-            [
-                line
-                for line in lines
-                if line["norm"] not in blocked_global
-                and not (line["top"] <= HEADER_BAND_PT and line["norm"] in chrome.header_keys)
-                and not (
-                    line["top"] >= footer_top and line["norm"] in chrome.footer_keys
-                )
-            ]
-        )
+    visible = _visible_lines(pages, heights, chrome)
+    if not outline:
+        return _fallback_anchors(visible), []
     for leaf_index, entry in enumerate(outline):
         placed = _place_leaf(visible, page_height, entry)
         if placed is None:
@@ -129,6 +118,44 @@ def anchor(pdf_path, outline):
             page, y = placed
             anchors.append(Anchor(leaf_index, page, y, "outline"))
     return anchors, misses
+
+
+def _visible_lines(pages, heights, chrome):
+    blocked_global = chrome.page_number_lines | chrome.watermark_keys
+    visible = []
+    for lines, height in zip(pages, heights, strict=True):
+        footer_top = height - FOOTER_BAND_PT
+        visible.append(
+            [
+                line
+                for line in lines
+                if line["norm"] not in blocked_global
+                and not (
+                    line["top"] <= HEADER_BAND_PT
+                    and line["norm"] in chrome.header_keys
+                )
+                and not (
+                    line["top"] >= footer_top
+                    and line["norm"] in chrome.footer_keys
+                )
+            ]
+        )
+    return visible
+
+
+def _fallback_anchors(visible):
+    sizes = Counter(line["size"] for lines in visible for line in lines)
+    if not sizes:
+        return []
+    body_size = sizes.most_common(1)[0][0]
+    anchors = []
+    for page, lines in enumerate(visible):
+        for line in lines:
+            if line["size"] >= body_size + HEADING_MIN_DELTA:
+                anchors.append(Anchor(None, page, line["top"], "font"))
+    if anchors:
+        return anchors
+    return [Anchor(None, page, 0.0, "page") for page in range(len(visible))]
 
 
 def _lines_per_page(pdf_path):

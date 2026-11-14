@@ -2,6 +2,7 @@
 
 from compendium.spike_anchor import (
     Y_TOLERANCE,
+    Anchor,
     Miss,
     OutlineEntry,
     anchor,
@@ -90,7 +91,7 @@ def test_leaf_target_page_out_of_range_is_a_miss(tmp_path):
 
 
 def test_twenty_page_region_splits_into_pieces_of_eight_or_fewer(tmp_path):
-    from compendium.spike_anchor import Anchor, Region, split_regions
+    from compendium.spike_anchor import Region, split_regions
 
     anchors = [
         Anchor(0, 0, 100.0, "outline"),
@@ -125,3 +126,21 @@ def test_close_anchors_stay_one_region_each(tmp_path):
         (anchors[0], 3, 200.0, False),
         (anchors[1], 4, 0.0, False),
     ]
+
+
+def test_no_outline_goes_to_font_fallback(tmp_path):
+    pdf = tmp_path / "book.pdf"
+    make_book(pdf, pages=3, headings=[(1, "Heading B", 300)])
+    anchors, misses = anchor(pdf, [])
+    assert misses == []
+    assert [a.page for a in anchors] == [1]
+    assert [a.method for a in anchors] == ["font"]
+    assert abs(anchors[0].y - 300.0) <= Y_TOLERANCE
+
+
+def test_no_outline_and_no_standing_heading_gives_page_cuts(tmp_path):
+    pdf = tmp_path / "book.pdf"
+    make_book(pdf, pages=2)
+    anchors, misses = anchor(pdf, [])
+    assert misses == []
+    assert anchors == [Anchor(None, 0, 0.0, "page"), Anchor(None, 1, 0.0, "page")]
