@@ -7,7 +7,7 @@ What this repo actually contains and how the pieces fit. Written for someone new
 This repo is the bootstrap milestone (C-00 / V0) of the ai-agents-compendium build. It ships three things, all in `src/compendium/`:
 
 - **Lane driver** (`lanes.py`, CLI `lanes`): runs build Tasks in up to 5 git-clone "lanes", decides which Tasks are ready, handles failures via one Opus escalation per Task, and hard-blocks anything that needs a human.
-- **Leak scan** (`leakscan.py`, CLI `leakscan`): a pre-push hook that blocks any push whose git objects would carry banned paths, denylisted content, secret-shaped text, or source text matched by 12-word shingles.
+- **Leak scan** (`leakscan.py`, CLI `leakscan`): a pre-push hook that blocks a push when the git objects it enumerates carry banned paths, denylisted content, secret-shaped text, or source text matched by 12-word shingles. The enumeration has two blind spots — stale remote-tracking refs (§8 a) and already-pushed blobs that are later renamed (§8 b) — so it does not catch everything a push could carry.
 - **Config loader** (`config.py`): locates the data root (`COMPENDIUM_DATA`, default `~/learning/compendium-data`) and reads gate files.
 
 The driver does not build anything itself: each lane runs `claude -p --model haiku --permission-mode auto "/forge next ai-agents-compendium <task-id>"` and the `/forge next` command owns the Task note's `doing`/`done` transitions. The driver only reads Task notes and mutates them for escalation outcomes. The pipeline runner and crawler from spec 4.2 are planned for C-13/C-12, not built here.
@@ -64,18 +64,23 @@ sequenceDiagram
     D->>L: launch "claude -p --model haiku /forge next ..." in a free lane
     C->>N: sets status doing, then done
     C->>G: writes gate file (if data_gate non-empty)
-    C-->>D: process exits rc 0
+    C-->>D: process exits
     D->>N: re-read note
-    alt status is done
+    alt rc 0 and status is done
         D->>D: Task complete, lane freed
-    else status still todo
+    else rc 0 and note still todo
         D->>D: stalled: "exited without status change", not relaunched this run
-    else rc != 0 or timeout
+    else rc 0 and note still doing
+        D->>D: nothing: lane freed, Task left at doing (stalled, no relaunch)
+    end
+    alt rc != 0 and output says "usage limit" and a reset time parses
+        D->>D: no escalation: pause new launches until the reset time,<br/>cap lanes at 3, note stays doing (never relaunched)
+    else rc != 0 or timeout otherwise
         D->>D: escalate (see state machine)
     end
 ```
 
-Every 30 seconds the driver parses all notes in `vault/tasks/*.md`. A Task is ready when its own status is `todo`, every id in its `blocked_by` list is `done`, and — for each blocker that declares a non-empty `data_gate` — that blocker's gate file reads `PASS`. A missing or unreadable gate file counts as FAIL for readiness, so a dependent Task never launches on absent evidence. The launch goes into the lowest-numbered free lane directory (refused if the clone is missing); the child gets a sanitized environment (see §7). When the process exits, the driver re-reads the note: `done` frees the lane, a `todo` note after an rc-0 exit marks the Task stalled for this run, and a nonzero exit or timeout escalates.
+Every 30 seconds the driver parses all notes in `vault/tasks/*.md`. A Task is ready when its own status is `todo`, every id in its `blocked_by` list is `done`, and — for each blocker that declares a non-empty `data_gate` — that blocker's gate file reads `PASS`. A missing or unreadable gate file counts as FAIL for readiness, so a dependent Task never launches on absent evidence. The launch goes into the lowest-numbered free lane directory (refused if the clone is missing); the child gets a sanitized environment (see §7). When the process exits, the driver re-reads the note: `done` frees the lane, a `todo` note after an rc-0 exit marks the Task stalled for this run, an rc-0 exit with the note still at `doing` does nothing (the lane is freed and the Task is not relaunched), and a nonzero exit or timeout escalates — unless the combined output matches a usage-limit message with a parseable reset time, in which case the driver only pauses new launches and the note stays at `doing`.
 
 ## 4) Failure and escalation state machine
 
@@ -88,15 +93,15 @@ stateDiagram-v2
     todo --> stalled : rc 0 but note still "todo"<br/>(in-memory, per run only)
 
     done --> done : gate file missing or unreadable<br/>("check-gates" ignores it, not a FAIL)
-    done --> blocked : gate file says FAIL<br/>(counts appended to note)
 
-    todo --> escalated : lane rc != 0 / timeout / gate FAIL<br/>escalations counter is 0
+    doing --> escalated : lane rc != 0 / timeout<br/>escalations counter is 0
+    done --> escalated : gate FAIL<br/>counts appended, escalations counter is 0
     escalated --> todo : Opus says retry
     escalated --> todo : Opus says re-tier (tier flips, 2 to 3 or 3 to 2)
     escalated --> blocked : Opus says split / re-spec / park<br/>or reply unparseable<br/>(blocked_reason "HARD: Opus decided ...")
     escalated --> blocked : Task already used its one escalation<br/>("HARD: failed again after its one Opus decision")
 
-    blocked --> blocked : needs_user true — never launched,<br/>never re-escalated; listed in a "Needs you"<br/>section of lanes/_status.md
+    blocked --> blocked : needs_user true — never launched,<br/>never re-escalated, listed in a "Needs you"<br/>section of lanes/_status.md
 
     doing --> doing : lane rc != 0 with "usage limit"<br/>driver pauses new launches until the parsed<br/>reset time, then caps lanes at 3 until restart<br/>(note stays "doing" — no relaunch)
 ```
@@ -109,13 +114,13 @@ The escalation budget lives in the Task note itself (`escalations:` frontmatter,
 flowchart LR
     PUSH["git push"]
     HOOK["pre-push hook<br/>(installed by leakscan install)"]
-    RV["git rev-list --objects local_sha<br/>--not --remotes=remote<br/>(exactly the objects the remote lacks)"]
+    RV["git rev-list --objects local_sha<br/>--not --remotes=remote<br/>(the objects the remote lacks, per local tracking refs)"]
     RULES{"Per blob, in order:"}
-    P["1. path rule<br/>(denylist patterns + defaults:<br/>*compendium-data*, *.pdf, *.epub, ...)"]
-    A["2. sha256 in allow-hashes.json?<br/>(synthetic fixtures, outside git)"]
-    H["3. sha256 in denylist.json hashes?"]
-    S["4. any normalized 12-word shingle<br/>matches denylist shingles?"]
-    SEC["5. secret patterns<br/>(AWS keys, provider API keys, GitHub/Slack tokens,<br/>private key headers, sk-*)"]
+    P["1) path rule<br/>(denylist patterns + defaults:<br/>*compendium-data*, *.pdf, *.epub, ...)"]
+    A["2) sha256 in allow-hashes.json?<br/>(synthetic fixtures, outside git)"]
+    H["3) sha256 in denylist.json hashes?"]
+    S["4) any normalized 12-word shingle<br/>matches denylist shingles?"]
+    SEC["5) secret patterns<br/>(AWS keys, provider API keys, GitHub/Slack tokens,<br/>private key headers, sk-*)"]
     OK["push proceeds"]
     BLOCK["V0 BLOCKED: push refused<br/>(exit 1)"]
 
@@ -132,7 +137,7 @@ flowchart LR
     SEC -->|no| OK
 ```
 
-`leakscan install` writes `.git/hooks/pre-push`, which shells to `uv run leakscan hook --repo ... --remote ...`; the hook reads the push's ref lines from stdin and refuses to overwrite a foreign pre-push hook. For each updated ref it enumerates only the objects the remote lacks (`git rev-list --objects <local_sha> --not --remotes=<remote>`), so already-pushed history is never rescanned and add-then-remove leaks stay in range via ancestor reachability. Each blob is checked in order: path rule, allowlist hash (short-circuits checks 2–4 for synthetic fixtures that cannot be rewritten out of history), denylisted hash, 12-word shingle overlap with the denylist, then secret-shaped text. A missing denylist disables the hash and shingle checks, but path and secret rules always apply. The two list files live under `<COMPENDIUM_DATA>/leakscan/`, outside git, and they differ in what they hold. `denylist.json` is not hashes-only: `_load_denylist` reads three kinds of entries — `path_patterns` (glob patterns matched against blob paths), `hashes` (blob sha256s) and `shingles` (normalized 12-word text fragments of protected source, matched against every shingle of each scanned blob). `allow-hashes.json` holds blob sha256s only. Neither file stores bulk content, but denylist shingles are short verbatim text, not hashes.
+`leakscan install` writes `.git/hooks/pre-push` and refuses to overwrite a foreign pre-push hook (one that lacks the `compendium-leakscan` marker). The installed hook shells to `uv run leakscan hook --repo ... --remote ...`, which reads the push's ref lines from stdin. For each updated ref it enumerates the objects the local remote-tracking refs say the remote lacks (`git rev-list --objects <local_sha> --not --remotes=<remote>` — exact only if the tracking refs are current, see §8 (a)), so already-pushed history is never rescanned and add-then-remove leaks stay in range via ancestor reachability. The flip side of that exclusion is §8 (b): a blob that was already pushed and later renamed is not re-checked against the path rules. Each blob is checked in order: path rule, allowlist hash (check 2; a match skips checks 3–5 — this is how synthetic fixtures that cannot be rewritten out of history are allowed through), denylisted hash (check 3), 12-word shingle overlap with the denylist (check 4), then secret-shaped text (check 5). A missing denylist disables the hash and shingle checks, but path and secret rules always apply. The two list files live under `<COMPENDIUM_DATA>/leakscan/`, outside git, and they differ in what they hold. `denylist.json` is not hashes-only: `_load_denylist` reads three kinds of entries — `path_patterns` (glob patterns matched against blob paths), `hashes` (blob sha256s) and `shingles` (normalized 12-word text fragments of protected source, matched against every shingle of each scanned blob). `allow-hashes.json` holds blob sha256s only. Neither file stores bulk content, but denylist shingles are short verbatim text, not hashes.
 
 ## 6) Data and config layout
 
@@ -164,10 +169,10 @@ Two wrappers in `tools/` (`tools/lanes`, `tools/leakscan`) exec `uv run python -
 
 ## 8) Known limitations
 
-From `docs/C-00-notes.md` (each is recorded there with its mitigation):
+Items (a), (c), (d) and (e) are recorded in `docs/C-00-notes.md`; the corrected rename-gap item (b) and the two driver items (f) and (g) were found in the code. Each is stated as the code behaves.
 
 - **(a) Leakscan trusts local remote-tracking refs.** The scan's exclusion set comes from `--remotes=<remote>`; stale tracking refs (push from another machine, missing `git fetch`, pruned refs) can wrongly exclude — or miss excluding — commits. Mitigation: `git fetch <remote> --prune` before pushing.
-- **(b) Blobs the base already reaches are never checked — by any rule.** Checks run only on the blobs `git rev-list <head> --not <exclude>` enumerates. A blob reachable from the base (or from the remote's refs, in hook mode) is not enumerated at all, so renaming a prohibited path whose blob is already in history passes every rule — path, hash, shingle and secret alike — because no check runs on it. There is no working mitigation inside the tool: `leakscan check --base` excludes the base the same way, so it misses these blobs too. Finding them requires an enumeration that does not exclude the blob's history, i.e. a full-history scan outside this tool.
+- **(b) Renamed already-pushed blobs are not re-checked — by any rule.** The hook checks only the blobs `git rev-list --objects <local_sha> --not --remotes=<remote>` enumerates. A blob that was already pushed is reachable from the remote-tracking ref, so a later commit that renames it is scanned while the blob itself is excluded from enumeration — the path rule never runs on it, and neither does any other rule. What is certain from the code is that a renamed already-pushed blob is not re-checked against the path rules. There is no rule-based mitigation inside the tool: `leakscan check --base` excludes the base the same way, so it misses these blobs too; finding them requires a scan that does not exclude already-pushed history.
 - **(f) The 3-lane usage-limit cap persists until the driver restarts.** Once a lane's output matches "usage limit", `usage_limit_hit` is set and never cleared; `max_concurrent()` returns 3 for the rest of the driver process, even after the parsed reset time passes. Only a restart restores the 5-lane cap.
 - **(g) A Task left at `doing` by a usage-limit hit is not relaunched after the reset.** The lane exits nonzero, the limit path skips escalation and leaves the note at `doing`, and `ready_tasks` accepts only `todo` — so the Task sits at `doing` until a person resets its status by hand.
 - **(c) One driver per vault.** The stop flag and status file are shared per vault, but the start lock is keyed to the lanes root; two drivers on different lane roots over one vault both pass the lock and clobber each other's `_status.md`/`_stop`.
