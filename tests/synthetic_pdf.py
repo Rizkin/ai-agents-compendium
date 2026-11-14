@@ -82,6 +82,28 @@ def build_book(path):
     return path
 
 
+TWO_IMAGE_RECTS = ((16.0, 20.0, 48.0, 52.0), (96.0, 20.0, 128.0, 52.0))
+TWO_IMAGE_COLORS = ((255, 0, 0), (0, 0, 255))
+
+
+def build_two_image_book(path):
+    doc = pdfium.PdfDocument.new()
+    page = doc.new_page(PAGE_W, PAGE_H)
+    for rect, color in zip(TWO_IMAGE_RECTS, TWO_IMAGE_COLORS):
+        obj = C.FPDFPageObj_NewImageObj(doc.raw)
+        bmp = C.FPDFBitmap_Create(2, 2, 0)
+        C.FPDFBitmap_FillRect(bmp, 0, 0, 2, 2, _argb(*color))
+        pages = (C.FPDF_PAGE * 1)(page.raw)
+        C.FPDFImageObj_SetBitmap(pages, 1, obj, bmp)
+        C.FPDFBitmap_Destroy(bmp)
+        left, bottom, right, top = rect
+        C.FPDFPageObj_SetMatrix(obj, C.FS_MATRIX(right - left, 0.0, 0.0, top - bottom, left, bottom))
+        C.FPDFPage_InsertObject(page.raw, obj)
+    C.FPDFPage_GenerateContent(page.raw)
+    doc.save(path)
+    return path
+
+
 def build_wcag_book(path):
     doc = pdfium.PdfDocument.new()
     page = doc.new_page(PAGE_W, PAGE_H)

@@ -50,6 +50,26 @@ def test_probe_outside_region_bbox_rejected(tmp_path):
     assert not out.exists()
 
 
+def test_raster_fidelity_masks_each_figure_box(tmp_path):
+    from compendium.spike_dark import main
+    from synthetic_pdf import PAGE_H, PAGE_W, build_two_image_book
+
+    pdf = build_two_image_book(tmp_path / "two.pdf")
+    regions = write_regions(
+        tmp_path / "regions.json",
+        regions=[{"kind": "raster_figure", "page": 0, "bbox": [0.0, 0.0, PAGE_W, PAGE_H]}],
+    )
+    out = tmp_path / "metrics.json"
+    rc = main(["--pdf", str(pdf), "--regions", str(regions), "--out", str(out)])
+    assert rc == 0
+    metrics = json.loads(out.read_text())
+    region = metrics["regions"][0]
+    assert region["figure_boxes"] == [[16.0, 20.0, 48.0, 52.0], [96.0, 20.0, 128.0, 52.0]]
+    assert region["variants"]["keep_light"]["figure_fidelity"] == pytest.approx(
+        0.9268, abs=FIDELITY_TOL
+    )
+
+
 def test_baseline_contrast_matches_literals(tmp_path):
     metrics = run_spike(tmp_path)
     text, code = metrics["regions"][0], metrics["regions"][1]
