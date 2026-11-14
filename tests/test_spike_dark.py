@@ -70,6 +70,17 @@ def test_raster_fidelity_masks_each_figure_box(tmp_path):
     )
 
 
+def test_out_refused_when_it_overwrites_an_input(tmp_path):
+    from compendium.spike_dark import main
+
+    pdf = build_book(tmp_path / "book.pdf")
+    regions = write_regions(tmp_path / "regions.json")
+    argv = ["--pdf", str(pdf), "--regions", str(regions)]
+    assert main(argv + ["--out", str(pdf)]) == 2
+    assert main(argv + ["--out", str(regions)]) == 2
+    assert main(argv + ["--out", str(tmp_path / "metrics.json")]) == 0
+
+
 def test_baseline_contrast_matches_literals(tmp_path):
     metrics = run_spike(tmp_path)
     text, code = metrics["regions"][0], metrics["regions"][1]
