@@ -7,6 +7,7 @@ import json
 import os
 import re
 import subprocess
+import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -473,15 +474,42 @@ def _pid_alive(pid: int) -> bool:
     return True
 
 
+def _lock_holder(path: Path) -> str:
+    for _ in range(50):
+        try:
+            raw = path.read_text().strip()
+        except FileNotFoundError:
+            time.sleep(0.001)
+            continue
+        if raw:
+            return raw
+        time.sleep(0.001)
+    return ""
+
+
 def acquire_start_lock(vault_dir: Path, lanes_root: Path) -> Path | None:
     path = start_lock_path(vault_dir, lanes_root)
-    if path.exists():
-        raw = path.read_text().strip()
-        if raw.isdigit() and _pid_alive(int(raw)):
-            return path
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(f"{os.getpid()}\n")
-    return None
+    payload = f"{os.getpid()}\n".encode()
+    replaced = False
+    for _ in range(2):
+        try:
+            fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+        except FileExistsError:
+            if replaced:
+                return None
+            raw = _lock_holder(path)
+            if raw.isdigit() and _pid_alive(int(raw)):
+                return path
+            tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+            tmp.write_bytes(payload)
+            os.replace(tmp, path)
+            replaced = True
+            continue
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(payload)
+        return None
+    return None if replaced else path
 
 
 def main(argv: list[str] | None = None) -> int:
