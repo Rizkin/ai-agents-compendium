@@ -32,6 +32,16 @@
 
 **Consequences.** No base resolution to get wrong; already-pushed objects are never rescanned. `check --base main --head HEAD` on this repo flags the historical synthetic-fixture blob (an old committed test fixture matching the secret patterns) until its hash is copied into the data-root allowlist; that copy happens outside git.
 
+## ADR: Task id from filename prefix; frontmatter lists and quotes
+
+**Status:** accepted (2026-11-14)
+
+**Context.** The first parser assumed a simplified note shape (`id:` field present, bare comma `blocked_by`). Real vault Task notes have no `id:` field, bracket lists (`blocked_by: [C-00, C-01]`), quoted wikilink values (`story: "[[...]]"`) and quoted or empty `data_gate`.
+
+**Decision.** The Task id is the filename prefix matching `^[A-Za-z]+-\d+` (`C-00-bootstrap.md` → `C-00`); an explicit `id:` field still wins. Launch commands, escalation files and status lines use this short id. `blocked_by` strips one surrounding `[` `]` and splits on commas; `[]` parses as empty. `data_gate` is unquoted; empty or missing means no gate. Wikilink values are opaque text the field parser never looks inside, so they cannot break frontmatter parsing. `_update_note` edits only the `status`/`tier` lines in place and appends the counts line to the body, leaving every other frontmatter line byte-identical (round-trip test).
+
+**Consequences.** Fixtures in `tests/conftest.py` keep the simplified shape for existing behavior tests; `tests/test_lanes_real_format.py` pins the real shape with a synthetic copy. Notes whose filename lacks the prefix fall back to the full stem.
+
 ## Known limitations (follow-up)
 
 - **(a) Leakscan trusts local remote-tracking refs.** The object enumeration excludes everything reachable from `--remotes=<remote>`. If local remote-tracking refs are stale (a push from another machine or checkout updated the remote without a later `git fetch` here, or refs were pruned), a commit that already reached the remote can be missing from the exclusion set — or, worse, a previously pushed secret-bearing commit can be excluded from the scan by a ref that no longer reflects what the remote actually holds. Mitigation: run `git fetch <remote> --prune` before pushing so the exclusion set matches the remote's true state.
