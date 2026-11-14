@@ -2,10 +2,17 @@
 
 from __future__ import annotations
 
+import contextlib
+import json
+import os
 import re
+import signal
+import subprocess
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
+
+from compendium.lanes import RunResult
 
 KNOWN_ROUTES = frozenset({"glm", "opencode", "command-code", "astra", "opus", "haiku"})
 
@@ -107,3 +114,96 @@ def _parse_route(key: str, table: dict) -> Route:
         available=table["available"],
         notes=table["notes"],
     )
+
+
+PROBE_TIMEOUT_S = 300.0
+PROBE_PROMPT = (
+    'Reply with exactly one JSON object and no other text: '
+    '{"status": "ok", "route": "<route name>"}'
+)
+PROBE_EXPECTED_KEYS = ("status", "route")
+
+
+class SubprocessProbeRunner:
+    """Route-probe seam: probe CLIs may take the prompt on stdin, lanes never do."""
+
+    def run(self, cmd, cwd, env=None, timeout=None, stdin_text=None) -> RunResult:
+        proc = subprocess.Popen(
+            cmd,
+            cwd=cwd,
+            env=env,
+            stdin=subprocess.PIPE if stdin_text is not None else None,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            start_new_session=True,
+        )
+        try:
+            stdout, stderr = proc.communicate(timeout=timeout, input=stdin_text)
+        except subprocess.TimeoutExpired:
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(proc.pid, signal.SIGKILL)
+            stdout, stderr = proc.communicate()
+            return RunResult(
+                returncode=124, stdout=stdout or "", stderr=stderr or "", timed_out=True
+            )
+        return RunResult(proc.returncode, stdout, stderr)
+
+
+@dataclass(frozen=True)
+class ProbeResult:
+    route: str
+    returncode: int
+    latency_s: float
+    json_valid: bool
+    quota_hit: bool
+    reset_hint: str
+    auth_ok: bool
+
+
+def probe(route, runner, clock, cwd=None, env=None, prompt=PROBE_PROMPT, timeout=PROBE_TIMEOUT_S):
+    _, probe_result = probe_full(
+        route, runner, clock, cwd=cwd, env=env, prompt=prompt, timeout=timeout
+    )
+    return probe_result
+
+
+def probe_full(route, runner, clock, cwd=None, env=None, prompt=PROBE_PROMPT, timeout=PROBE_TIMEOUT_S):
+    child_env = route_env(route, os.environ if env is None else env)
+    argv = list(route.argv)
+    stdin_text = prompt if route.stdin_prompt else None
+    if not route.stdin_prompt:
+        argv.append(prompt)
+    started = clock.now()
+    run_result = runner.run(
+        argv, cwd if cwd is not None else Path.cwd(), child_env, timeout, stdin_text
+    )
+    latency = clock.now() - started
+    return run_result, _judge(route, run_result, latency)
+
+
+def _judge(route, run_result, latency) -> ProbeResult:
+    combined = run_result.stdout + "\n" + run_result.stderr
+    quota_hit = bool(route.quota_re.search(combined))
+    reset_hint = ""
+    reset_match = route.reset_re.search(combined)
+    if reset_match:
+        reset_hint = reset_match.group(1) if reset_match.groups() else reset_match.group(0)
+    json_valid = _json_valid(run_result.stdout)
+    return ProbeResult(
+        route=route.name,
+        returncode=run_result.returncode,
+        latency_s=latency,
+        json_valid=json_valid,
+        quota_hit=quota_hit,
+        reset_hint=reset_hint,
+        auth_ok=run_result.returncode == 0 and not quota_hit and not run_result.timed_out,
+    )
+
+
+def _json_valid(stdout: str) -> bool:
+    try:
+        parsed = json.loads(stdout)
+    except ValueError:
+        return False
+    return isinstance(parsed, dict) and all(key in parsed for key in PROBE_EXPECTED_KEYS)
