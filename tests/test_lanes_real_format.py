@@ -246,6 +246,36 @@ def test_update_note_replaces_existing_new_frontmatter_keys(
     assert "escalations: 1" not in lines
 
 
+@pytest.mark.parametrize(
+    ("escalations_raw", "needs_user_raw", "expected"),
+    [
+        ('"7"', '"true"', 7),
+        ("'7'", "'true'", 7),
+        ("7", "true", 7),
+        ('" 7 "', "TRUE", 7),
+    ],
+)
+def test_quoted_and_padded_escalations_and_needs_user_parse(
+    tmp_path, data_root, escalations_raw, needs_user_raw, expected
+):
+    tasks = tmp_path / "tasks"
+    tasks.mkdir()
+    path = tasks / "C-08-quoted.md"
+    path.write_text(
+        "---\n"
+        "id: C-08\n"
+        "status: todo\n"
+        "tier: 2\n"
+        f"escalations: {escalations_raw}\n"
+        f"needs_user: {needs_user_raw}\n"
+        "---\n"
+        "Body.\n"
+    )
+    task = parse_task_note(path)
+    assert task.escalations == expected
+    assert task.needs_user is True
+
+
 def test_wikilink_values_do_not_break_parsing(tmp_path, data_root):
     tasks = tmp_path / "tasks"
     tasks.mkdir()

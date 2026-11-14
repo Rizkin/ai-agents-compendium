@@ -539,7 +539,7 @@ def _task_id(path: Path, fields: dict[str, str]) -> str:
 def parse_task_note(path: Path) -> Task:
     fields = _frontmatter_fields(path.read_text())
     tier_raw = fields.get("tier", "")
-    escalations_raw = fields.get("escalations", "")
+    escalations_raw = _unquote(fields.get("escalations", "")).strip()
     return Task(
         id=_task_id(path, fields),
         status=fields.get("status", ""),
@@ -548,7 +548,7 @@ def parse_task_note(path: Path) -> Task:
         data_gate=_unquote(fields.get("data_gate", "")) or None,
         path=path,
         escalations=int(escalations_raw) if escalations_raw.isdigit() else 0,
-        needs_user=fields.get("needs_user", "").lower() == "true",
+        needs_user=_unquote(fields.get("needs_user", "")).strip().lower() == "true",
         blocked_reason=_unquote(fields.get("blocked_reason", "")) or None,
     )
 
