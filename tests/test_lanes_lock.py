@@ -14,6 +14,12 @@ class _OneTickDriver:
     def tick(self):
         self.stopped = True
 
+    def start_observing(self):
+        pass
+
+    def finish(self, reason):
+        pass
+
 
 def start(tmp_path, root):
     return main(["start", "--vault", str(tmp_path), "--lanes-root", str(root)])
