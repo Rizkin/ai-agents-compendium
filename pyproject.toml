@@ -30,6 +30,7 @@ leakscan = "compendium.leakscan:main"
 routes = "compendium.routes:main"
 compendium-spike-dark = "compendium.spike_dark:main"
 page-stack = "compendium.page_stack:main"
+registry = "compendium.registry:main"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
