@@ -1,0 +1,9 @@
+{
+  "uncovered_claim_ids": [
+    "claim-a",
+    "claim-b"
+  ],
+  "page_texts": {
+    "fictional-book:12": "The fictional text states that retry budgets cap total attempts at five and jitter spreads retries across worker shards."
+  }
+}

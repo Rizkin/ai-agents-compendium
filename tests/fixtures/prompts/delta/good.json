@@ -1,0 +1,16 @@
+{
+  "entries": [
+    {
+      "claim_id": "claim-a",
+      "book": "fictional-book",
+      "page": 12,
+      "anchor": "retry budgets cap total attempts at five"
+    },
+    {
+      "claim_id": "claim-b",
+      "book": "fictional-book",
+      "page": 12,
+      "anchor": "jitter spreads retries across worker shards"
+    }
+  ]
+}

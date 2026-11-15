@@ -1,0 +1,8 @@
+{
+  "source_urls": [
+    "https://example.com/state"
+  ],
+  "snapshots": {
+    "https://example.com/state": "As of the synthetic snapshot, retry budgets still cap total attempts at five and the worker shards remain isolated."
+  }
+}

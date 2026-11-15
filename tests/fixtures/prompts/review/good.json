@@ -1,0 +1,9 @@
+{
+  "verdict": "PASS",
+  "points": [
+    {
+      "point": "The synthetic output is internally consistent.",
+      "severity": "minor"
+    }
+  ]
+}

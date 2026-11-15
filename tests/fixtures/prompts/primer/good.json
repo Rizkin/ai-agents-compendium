@@ -1,0 +1,26 @@
+{
+  "objective": "Explain the fictional Lumen Queue retry budget.",
+  "problem_solved": "Runaway retries can amplify load after a partial outage.",
+  "why_it_works": "A shared budget bounds total work across worker shards.",
+  "when_to_use": "Use this model for idempotent queue operations.",
+  "when_not_to_use": "Avoid it when duplicate writes cannot be tolerated.",
+  "links_to_earlier_units": [
+    "queue fundamentals"
+  ],
+  "cross_book_disagreements": [],
+  "see_it_work_pointers": [
+    "the synthetic lab"
+  ],
+  "claims": [
+    {
+      "text": "Bounded retries prevent runaway load.",
+      "region_id": "retry-core",
+      "label": "ADDED"
+    },
+    {
+      "text": "Backoff values may drift across versions.",
+      "region_id": "retry-alt",
+      "label": "DATED"
+    }
+  ]
+}

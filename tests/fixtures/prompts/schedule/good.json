@@ -1,0 +1,74 @@
+{
+  "days": [
+    {
+      "mission": "Fictional retry mission 1",
+      "region_ids": [
+        "retry-core"
+      ],
+      "lab_id": "lab-retry",
+      "checks": [
+        "Explain the synthetic budget rule."
+      ],
+      "next_action": "Move to the next synthetic unit."
+    },
+    {
+      "mission": "Fictional retry mission 2",
+      "region_ids": [
+        "retry-core"
+      ],
+      "lab_id": null,
+      "checks": [
+        "Explain the synthetic budget rule."
+      ],
+      "next_action": "Move to the next synthetic unit."
+    },
+    {
+      "mission": "Fictional retry mission 3",
+      "region_ids": [
+        "retry-core"
+      ],
+      "lab_id": null,
+      "checks": [
+        "Explain the synthetic budget rule."
+      ],
+      "next_action": "Move to the next synthetic unit."
+    },
+    {
+      "mission": "Fictional retry mission 4",
+      "region_ids": [
+        "retry-core"
+      ],
+      "lab_id": null,
+      "checks": [
+        "Explain the synthetic budget rule."
+      ],
+      "next_action": "Move to the next synthetic unit."
+    },
+    {
+      "mission": "Fictional retry mission 5",
+      "region_ids": [
+        "retry-core"
+      ],
+      "lab_id": null,
+      "checks": [
+        "Explain the synthetic budget rule."
+      ],
+      "next_action": "Move to the next synthetic unit."
+    }
+  ],
+  "weeks": [
+    {
+      "contract": "Cover the fictional retry unit.",
+      "checkpoint": "Synthetic review."
+    }
+  ],
+  "revision_slots": [
+    {
+      "after_day": 3,
+      "interval_days": 7
+    }
+  ],
+  "jd_fast_track": [
+    "sec-01"
+  ]
+}
