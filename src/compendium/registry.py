@@ -218,7 +218,7 @@ def cmd_build(args) -> int:
         + "\n"
     )
     print(json.dumps(counts))
-    return 0
+    return 0 if read_gate("C-10").status == "PASS" else 1
 
 
 def cmd_check(args) -> int:

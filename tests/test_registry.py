@@ -206,6 +206,25 @@ def test_cli_refuses_working_copy_with_different_content(tmp_path, data_root):
     assert target.read_bytes() == b"tampered working copy"
 
 
+def test_cli_build_returns_1_when_gate_fails(tmp_path, data_root):
+    sources = make_sources(tmp_path)
+    plan = tmp_path / "plan.json"
+    plan.write_text(
+        '{"books": ['
+        '{"book_id": "alpha-notes", "ranges": ['
+        '{"first_page": 1, "last_page": 3, "kind": "chapter", "chapter": 1, "label": "one"},'
+        '{"first_page": 3, "last_page": 5, "kind": "chapter", "chapter": 2, "label": "two"}]},'
+        '{"book_id": "beta-guide", "ranges": ['
+        '{"first_page": 1, "last_page": 4, "kind": "chapter", "chapter": 1, "label": "all"}]},'
+        '{"book_id": "gamma-book", "ranges": []}'
+        "]}"
+    )
+
+    assert main(["build", "--sources", str(sources), "--plan", str(plan)]) == 1
+    assert read_gate("C-10").status == "FAIL"
+    assert len(list((data_root / "registry").glob("*-table.json"))) == 1
+
+
 def test_cli_refuses_without_compendium_data(tmp_path, monkeypatch):
     monkeypatch.delenv("COMPENDIUM_DATA", raising=False)
     assert main(["build", "--sources", str(tmp_path)]) == 2
