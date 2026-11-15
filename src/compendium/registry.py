@@ -12,6 +12,7 @@ import json
 import os
 import re
 import sys
+import tempfile
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -59,10 +60,11 @@ def watermark_hits(path: Path) -> int:
         return sum(len(page.search_for(WATERMARK)) for page in doc)
 
 
-def _redact_copy(path: Path) -> tuple[int, int]:
+def _redact_to(src: Path, out: Path) -> tuple[int, int]:
+    """Redact the watermark from src and save the result to out. src is never modified."""
     redactions = 0
     overreach = 0
-    with pymupdf.open(path) as doc:
+    with pymupdf.open(src) as doc:
         for page in doc:
             hits = page.search_for(WATERMARK)
             if not hits:
@@ -75,11 +77,27 @@ def _redact_copy(path: Path) -> tuple[int, int]:
             redactions += len(hits)
             if words_before - words_after > len(WATERMARK.split()):
                 overreach += 1
-        temp = path.with_suffix(".redacted.pdf")
-        doc.save(temp)
-    temp.replace(path)
-    os.chmod(path, WORKING_MODE)
+        doc.save(out)
     return redactions, overreach
+
+
+def _content_fingerprint(path: Path) -> str | None:
+    """SHA-256 over (page_count, per-page text) or None if unreadable.
+
+    pymupdf writes a random /ID trailer on every save, so two redaction passes
+    over the same source never hash equal byte-for-byte. Content equality is
+    therefore judged on the redaction-observable form instead: the page count
+    and the extracted text of every page.
+    """
+    try:
+        with pymupdf.open(path) as doc:
+            digest = hashlib.sha256()
+            digest.update(str(doc.page_count).encode())
+            for page in doc:
+                digest.update(page.get_text().encode())
+            return digest.hexdigest()
+    except (OSError, RuntimeError, ValueError):
+        return None  # unreadable file: never fingerprint-equal to anything
 
 
 def _refuse_book_id_collisions(resolved_sources: list[Path]) -> None:
@@ -107,25 +125,41 @@ def register(sources: list[Path], work_dir: Path) -> list[SourceRecord]:
 
     records = []
     overreach_pages = 0
-    for src in sorted(resolved_sources, key=lambda p: book_id(p)):
-        target = work_dir / f"{book_id(src)}.pdf"
-        target.write_bytes(src.read_bytes())
-        record = SourceRecord(
-            book_id=book_id(src),
-            original_path=str(src),
-            sha256_original=sha256_file(src),
-            working_path=str(target),
-            sha256_working="",
-            page_count=0,
-            redaction_count=0,
-        )
-        record.redaction_count, overreach = _redact_copy(target)
-        overreach_pages += overreach
-        if watermark_hits(target) != 0:
-            raise RuntimeError(f"watermark survived redaction: {target.name}")
-        record.page_count = _page_count(target)
-        record.sha256_working = sha256_file(target)
-        records.append(record)
+    with tempfile.TemporaryDirectory(prefix="registry-redact-") as staging:
+        stage = Path(staging)
+        for src in sorted(resolved_sources, key=lambda p: book_id(p)):
+            bid = book_id(src)
+            target = work_dir / f"{bid}.pdf"
+            staged = stage / f"{bid}.pdf"
+            redaction_count, overreach = _redact_to(src, staged)
+            overreach_pages += overreach
+            if watermark_hits(staged) != 0:
+                raise RuntimeError(f"watermark survived redaction: {src.name}")
+            fresh_hash = sha256_file(staged)
+            staged_fingerprint = _content_fingerprint(staged)
+            record = SourceRecord(
+                book_id=bid,
+                original_path=str(src),
+                sha256_original=sha256_file(src),
+                working_path=str(target),
+                sha256_working=fresh_hash,
+                page_count=0,
+                redaction_count=redaction_count,
+            )
+            if target.exists():
+                if _content_fingerprint(target) != staged_fingerprint:
+                    raise RegistryConflict(
+                        f"working copy already exists with different content: {target}; "
+                        "refusing to overwrite an existing file under "
+                        f"{ENV_DATA}"
+                    )
+                # Same content: reuse the existing read-only copy untouched.
+                record.redaction_count = watermark_hits(src)
+            else:
+                os.replace(staged, target)
+                os.chmod(target, WORKING_MODE)
+            record.page_count = _page_count(target)
+            records.append(record)
     if overreach_pages:
         print(f"redaction_overreach_pages: {overreach_pages}", file=sys.stderr)
     return records
@@ -172,6 +206,10 @@ def cmd_build(args) -> int:
 
     stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
     table = root / "registry" / f"{stamp}-table.json"
+    run = 0
+    while table.exists():
+        run += 1
+        table = root / "registry" / f"{stamp}-{run}-table.json"
     table.parent.mkdir(parents=True, exist_ok=True)
     table.write_text(
         json.dumps(

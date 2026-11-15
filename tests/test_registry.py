@@ -162,6 +162,50 @@ def test_cli_build_then_check(tmp_path, data_root):
     assert main(["check", "--table", str(tables[0])]) == 0
 
 
+CLEAN_PLAN = (
+    '{"books": ['
+    '{"book_id": "alpha-notes", "ranges": ['
+    '{"first_page": 1, "last_page": 2, "kind": "chapter", "chapter": 1, "label": "one"},'
+    '{"first_page": 4, "last_page": 5, "kind": "chapter", "chapter": 2, "label": "two"}]},'
+    '{"book_id": "beta-guide", "ranges": ['
+    '{"first_page": 1, "last_page": 4, "kind": "chapter", "chapter": 1, "label": "all"}]},'
+    '{"book_id": "gamma-book", "ranges": []}'
+    "]}"
+)
+
+
+def test_cli_build_twice_reuses_matching_working_copies(tmp_path, data_root):
+    sources = make_sources(tmp_path)
+    plan = tmp_path / "plan.json"
+    plan.write_text(CLEAN_PLAN)
+    argv = ["build", "--sources", str(sources), "--plan", str(plan)]
+    working = data_root / "working"
+
+    assert main(argv) == 0
+    before = {p.name: (sha256_file(p), p.stat().st_mtime_ns) for p in working.glob("*.pdf")}
+    assert main(argv) == 0
+    after = {p.name: (sha256_file(p), p.stat().st_mtime_ns) for p in working.glob("*.pdf")}
+
+    assert after == before
+    assert len(list((data_root / "registry").glob("*-table.json"))) == 2
+
+
+def test_cli_refuses_working_copy_with_different_content(tmp_path, data_root):
+    sources = make_sources(tmp_path)
+    plan = tmp_path / "plan.json"
+    plan.write_text(CLEAN_PLAN)
+    argv = ["build", "--sources", str(sources), "--plan", str(plan)]
+    assert main(argv) == 0
+
+    target = data_root / "working" / "gamma-book.pdf"
+    target.chmod(0o644)
+    target.write_bytes(b"tampered working copy")
+    target.chmod(0o444)
+
+    assert main(argv) == 2
+    assert target.read_bytes() == b"tampered working copy"
+
+
 def test_cli_refuses_without_compendium_data(tmp_path, monkeypatch):
     monkeypatch.delenv("COMPENDIUM_DATA", raising=False)
     assert main(["build", "--sources", str(tmp_path)]) == 2
