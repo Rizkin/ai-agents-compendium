@@ -132,6 +132,27 @@ def test_blank_page_is_flagged(tmp_path, data_root):
     assert blanks[0].disposition == "keep"
 
 
+def test_region_starting_on_blank_page_is_flagged(tmp_path, data_root):
+    record = make_record(tmp_path, data_root, name="book-f", pages=3, blank_pages={0})
+    plan = [PlanRange("book-f", 1, 3, "chapter", 1, "starts blank")]
+
+    regions = build_regions([record], plan)
+
+    assert len(regions) == 1
+    assert regions[0].flags == ["blank"]
+    assert regions[0].page_count == 3
+    assert regions[0].disposition == "keep"
+
+
+def test_region_starting_on_text_page_is_not_blank(tmp_path, data_root):
+    record = make_record(tmp_path, data_root, name="book-g", pages=3, blank_pages={2})
+    plan = [PlanRange("book-g", 1, 3, "chapter", 1, "ends blank")]
+
+    regions = build_regions([record], plan)
+
+    assert regions[0].flags == []
+
+
 def test_load_plan_reads_plan_json(tmp_path):
     path = tmp_path / "plan.json"
     path.write_text(

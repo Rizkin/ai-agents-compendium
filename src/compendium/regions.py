@@ -71,7 +71,7 @@ def build_regions(records, plan: list[PlanRange]) -> list[Region]:
         textless = _textless_pages(record)
         for i, (start, end, extra) in enumerate(spans, 1):
             flags = list(extra["flags"])
-            if all(textless.get(p, True) for p in range(start, end + 1)):
+            if textless.get(start, True):
                 flags.append("blank")
             regions.append(
                 Region(
