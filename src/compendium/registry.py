@@ -1,7 +1,8 @@
 """C-10 source registry: hash sources, copy read-only, redact the watermark.
 
-Originals are only ever read; the working copy under COMPENDIUM_DATA is the
-only file this module writes, and it is chmod 0444 after redaction.
+Originals are only ever read; the working copy under COMPENDIUM_DATA and its
+.source.sha256 sidecar are the only files this module writes. The working
+copy is chmod 0444 after redaction.
 """
 
 from __future__ import annotations
@@ -81,23 +82,53 @@ def _redact_to(src: Path, out: Path) -> tuple[int, int]:
     return redactions, overreach
 
 
-def _content_fingerprint(path: Path) -> str | None:
-    """SHA-256 over (page_count, per-page text) or None if unreadable.
+def _source_sidecar(work_dir: Path, bid: str) -> Path:
+    return work_dir / f"{bid}.source.sha256"
 
-    pymupdf writes a random /ID trailer on every save, so two redaction passes
-    over the same source never hash equal byte-for-byte. Content equality is
-    therefore judged on the redaction-observable form instead: the page count
-    and the extracted text of every page.
+
+def _write_sidecar(sidecar: Path, source_hash: str, working_hash: str) -> None:
+    """Record which source bytes a working copy was redacted from.
+
+    The reuse decision is byte-exact: text fingerprints cannot see changed
+    images, drawings or layout. Written only when the working copy is created.
     """
+    sidecar.write_text(
+        json.dumps(
+            {"source_sha256": source_hash, "working_sha256": working_hash},
+            indent=2,
+            sort_keys=True,
+        )
+        + "\n"
+    )
+
+
+def _require_reusable(target: Path, sidecar: Path, source_hash: str) -> str:
+    """Return the working copy's sha256 if it may be reused; refuse otherwise.
+
+    Nothing under COMPENDIUM_DATA is ever overwritten or deleted, so any
+    mismatch is a hard refusal.
+    """
+    if not sidecar.exists():
+        raise RegistryConflict(
+            f"working copy {target} has no sidecar {sidecar.name}; "
+            f"refusing to reuse or overwrite anything under {ENV_DATA}"
+        )
     try:
-        with pymupdf.open(path) as doc:
-            digest = hashlib.sha256()
-            digest.update(str(doc.page_count).encode())
-            for page in doc:
-                digest.update(page.get_text().encode())
-            return digest.hexdigest()
-    except (OSError, RuntimeError, ValueError):
-        return None  # unreadable file: never fingerprint-equal to anything
+        expected = json.loads(sidecar.read_text())
+    except (OSError, ValueError):
+        expected = None  # unreadable or corrupt sidecar: treat as a mismatch
+    working_hash = sha256_file(target)
+    if not isinstance(expected, dict) or expected.get("source_sha256") != source_hash:
+        raise RegistryConflict(
+            f"source changed since {target} was redacted (sidecar mismatch); "
+            f"refusing to reuse or overwrite anything under {ENV_DATA}"
+        )
+    if expected.get("working_sha256") != working_hash:
+        raise RegistryConflict(
+            f"working copy {target} does not match its recorded sha256; "
+            f"refusing to reuse or overwrite anything under {ENV_DATA}"
+        )
+    return working_hash
 
 
 def _refuse_book_id_collisions(resolved_sources: list[Path]) -> None:
@@ -136,31 +167,28 @@ def register(sources: list[Path], work_dir: Path) -> list[SourceRecord]:
             if watermark_hits(staged) != 0:
                 raise RuntimeError(f"watermark survived redaction: {src.name}")
             fresh_hash = sha256_file(staged)
-            staged_fingerprint = _content_fingerprint(staged)
+            source_hash = sha256_file(src)
+            sidecar = _source_sidecar(work_dir, bid)
             record = SourceRecord(
                 book_id=bid,
                 original_path=str(src),
-                sha256_original=sha256_file(src),
+                sha256_original=source_hash,
                 working_path=str(target),
                 sha256_working=fresh_hash,
                 page_count=0,
                 redaction_count=redaction_count,
             )
             if target.exists():
-                if _content_fingerprint(target) != staged_fingerprint:
-                    raise RegistryConflict(
-                        f"working copy already exists with different content: {target}; "
-                        "refusing to overwrite an existing file under "
-                        f"{ENV_DATA}"
-                    )
-                # Same content: reuse the existing read-only copy untouched.
+                record.sha256_working = _require_reusable(target, sidecar, source_hash)
+                # Byte-identical source: reuse the existing read-only copy untouched.
                 record.redaction_count = watermark_hits(src)
             else:
                 os.replace(staged, target)
                 os.chmod(target, WORKING_MODE)
-            # The record must describe the file actually at working_path, which
-            # is the reused copy (not this pass's staging) on a rerun.
-            record.sha256_working = sha256_file(target)
+                # The record must describe the file actually at working_path,
+                # not this pass's staging copy.
+                record.sha256_working = sha256_file(target)
+                _write_sidecar(sidecar, source_hash, record.sha256_working)
             record.page_count = _page_count(target)
             records.append(record)
     if overreach_pages:
