@@ -6,7 +6,7 @@ import pytest
 
 from compendium.config import read_gate
 from compendium.regions import PlanRange, build_regions, check_coverage, write_gate
-from compendium.registry import main, register, sha256_file
+from compendium.registry import RegistryConflict, main, register, sha256_file
 from synthetic_pdf import WATERMARK_TEXT, build_registry_book
 
 PAGE_COUNTS = {"alpha-notes": 5, "beta-guide": 4, "gamma-book": 3}
@@ -76,6 +76,30 @@ def test_register_refuses_work_dir_inside_source_folder(tmp_path):
 
     with pytest.raises(ValueError):
         register(source_files(sources), sources / "work")
+
+
+def test_register_refuses_colliding_book_ids_before_copying(tmp_path):
+    sources = tmp_path / "collide"
+    sources.mkdir()
+    build_registry_book(sources / "Book A.pdf", page_count=2)
+    build_registry_book(sources / "Book-A.pdf", page_count=3)
+    work = tmp_path / "work"
+
+    with pytest.raises(RegistryConflict, match="book-a"):
+        register(source_files(sources), work)
+
+    assert not work.exists()
+
+
+def test_cli_refuses_colliding_book_ids(tmp_path, data_root):
+    sources = tmp_path / "collide"
+    sources.mkdir()
+    build_registry_book(sources / "Book A.pdf", page_count=2)
+    build_registry_book(sources / "Book-A.pdf", page_count=3)
+    plan = tmp_path / "plan.json"
+    plan.write_text('{"books": []}')
+
+    assert main(["build", "--sources", str(sources), "--plan", str(plan)]) == 2
 
 
 def test_gate_passes_on_clean_run_and_reads_back(tmp_path, data_root):

@@ -24,6 +24,10 @@ WATERMARK = "OceanofPDF"
 WORKING_MODE = 0o444
 
 
+class RegistryConflict(ValueError):
+    """A source-set or working-copy conflict; the CLI refuses with exit 2."""
+
+
 @dataclass
 class SourceRecord:
     book_id: str
@@ -78,10 +82,23 @@ def _redact_copy(path: Path) -> tuple[int, int]:
     return redactions, overreach
 
 
+def _refuse_book_id_collisions(resolved_sources: list[Path]) -> None:
+    seen: dict[str, Path] = {}
+    for src in resolved_sources:
+        bid = book_id(src)
+        if bid in seen:
+            raise RegistryConflict(
+                f"two sources normalize to the same book_id {bid!r}: "
+                f"{seen[bid].name} and {src.name}; rename one source"
+            )
+        seen[bid] = src
+
+
 def register(sources: list[Path], work_dir: Path) -> list[SourceRecord]:
     if not sources:
         raise ValueError("no source PDFs given")
     resolved_sources = [p.resolve() for p in sources]
+    _refuse_book_id_collisions(resolved_sources)
     source_folder = Path(os.path.commonpath([p.parent for p in resolved_sources]))
     work_dir = work_dir.resolve()
     if work_dir == source_folder or source_folder in work_dir.parents:
@@ -143,7 +160,11 @@ def cmd_build(args) -> int:
     if not sources:
         print(f"no PDFs under {args.sources}", file=sys.stderr)
         return 2
-    records = register(sources, root / "working")
+    try:
+        records = register(sources, root / "working")
+    except RegistryConflict as exc:
+        print(f"registry build refused: {exc}", file=sys.stderr)
+        return 2
     plan = load_plan(Path(args.plan))
     regions = build_regions(records, plan)
     counts = check_coverage(records, regions)
