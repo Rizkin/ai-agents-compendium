@@ -40,3 +40,9 @@ Prompt and validation terms used by C-14 (compendium.prompts, compendium.validat
 - **ValidationResult**: the value returned by `validate`, carrying the job type, an `ok` flag, the collected failures and any deferred notes; it never raises on bad model output.
 - **deferred note**: a note beginning `deferred:` that records an execution check left to a later gate, such as a sandbox run, lint or a dot-compile.
 - **capstone template fields**: the fixed fields `title`, `objective`, `scenario`, `tasks`, `deliverable`, `rubric` and `timebox` that every mini and final assessment capstone must fill.
+
+Source and data-gate terms used by C-10 (`compendium.registry`, `compendium.regions`).
+
+- **region**: one run of pages of one book with a single job, built by `compendium.regions`; it is `keep` or `remove`, never both. Distinct from the content-block sense of "region" in `page_stack`, which is a bbox on one page — a C-10 region spans whole pages.
+- **gate**: a pass/fail JSON file under `COMPENDIUM_DATA/gates/<task>.json` recording a check on the data, not the code; `C-10.json` passes only when no page is uncovered or double-claimed and no original hash changed.
+

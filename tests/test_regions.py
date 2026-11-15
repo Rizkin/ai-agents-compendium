@@ -112,19 +112,24 @@ def test_range_past_page_count_is_clipped_and_flagged(tmp_path, data_root):
     regions = build_regions([record], plan)
     counts = check_coverage([record], regions)
 
-    assert len(regions) == 1
-    assert regions[0].page_count == 4
-    assert "out_of_range" in regions[0].flags
+    assert len(regions) == 2
+    clipped = [r for r in regions if "out_of_range" in r.flags]
+    assert len(clipped) == 1
+    assert clipped[0].page_count == 4
+    assert clipped[0].start["page"] == 1
     assert counts["uncovered_pages"] == 0
 
 
 def test_blank_page_is_flagged(tmp_path, data_root):
     record = make_record(tmp_path, data_root, name="book-e", pages=3, blank_pages={1})
-    plan = [PlanRange("book-e", 1, 3, "chapter", 1, "all")]
+    plan = [PlanRange("book-e", 2, 2, "chapter", 1, "blank page")]
 
     regions = build_regions([record], plan)
 
-    assert regions[0].flags == ["blank"]
+    blanks = [r for r in regions if r.flags == ["blank"]]
+    assert len(blanks) == 1
+    assert blanks[0].page_count == 1
+    assert blanks[0].disposition == "keep"
 
 
 def test_load_plan_reads_plan_json(tmp_path):
