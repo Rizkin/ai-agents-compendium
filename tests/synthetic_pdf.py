@@ -116,6 +116,28 @@ def build_wcag_book(path):
     return path
 
 
+WATERMARK_TEXT = "OceanofPDF"
+
+
+def build_registry_book(path, page_count=3, watermark_pages=(), blank_pages=()):
+    doc = pdfium.PdfDocument.new()
+    for i in range(page_count):
+        page = doc.new_page(PAGE_W, PAGE_H)
+        if i in blank_pages:
+            C.FPDFPage_GenerateContent(page.raw)
+            continue
+        C.FPDFPage_InsertObject(
+            page.raw, _text(doc, "Helvetica", f"SYNTHETIC PAGE {i}", 12.0, 10.0, 40.0)
+        )
+        if i in watermark_pages:
+            C.FPDFPage_InsertObject(
+                page.raw, _text(doc, "Helvetica", WATERMARK_TEXT, 8.0, 40.0, 10.0)
+            )
+        C.FPDFPage_GenerateContent(page.raw)
+    doc.save(path)
+    return path
+
+
 def write_regions(path, book="book-1", regions=None):
     if regions is None:
         regions = [
