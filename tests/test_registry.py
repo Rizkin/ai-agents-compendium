@@ -1,3 +1,4 @@
+import json
 import os
 from pathlib import Path
 
@@ -204,6 +205,82 @@ def test_cli_refuses_working_copy_with_different_content(tmp_path, data_root):
 
     assert main(argv) == 2
     assert target.read_bytes() == b"tampered working copy"
+
+
+def test_cli_rerun_records_working_hash_of_reused_copy(tmp_path, data_root):
+    sources = make_sources(tmp_path)
+    plan = tmp_path / "plan.json"
+    plan.write_text(CLEAN_PLAN)
+    argv = ["build", "--sources", str(sources), "--plan", str(plan)]
+
+    assert main(argv) == 0
+    assert main(argv) == 0
+
+    # newest by mtime: lexicographic order puts "-1-table" before "-table"
+    tables = (data_root / "registry").glob("*-table.json")
+    table = max(tables, key=lambda p: p.stat().st_mtime_ns)
+    payload = json.loads(table.read_text())
+    assert payload["records"]
+    for record in payload["records"]:
+        assert record["sha256_working"] == sha256_file(Path(record["working_path"]))
+
+
+def test_rerun_unchanged_source_reuses_copy_and_sidecar(tmp_path):
+    sources = tmp_path / "sources"
+    sources.mkdir()
+    src = sources / "Solo Book.pdf"
+    build_registry_book(src, page_count=2)
+    work = tmp_path / "work"
+
+    register([src], work)
+    target = work / "solo-book.pdf"
+    sidecar = work / "solo-book.source.sha256"
+    assert sidecar.exists()
+    before = (sha256_file(target), target.stat().st_mtime_ns, sidecar.read_text())
+
+    records = register([src], work)
+
+    after = (sha256_file(target), target.stat().st_mtime_ns, sidecar.read_text())
+    assert after == before
+    assert records[0].sha256_working == before[0]
+
+
+def test_cli_refuses_when_source_changes_with_same_text(tmp_path, data_root):
+    sources = make_sources(tmp_path)
+    plan = tmp_path / "plan.json"
+    plan.write_text(CLEAN_PLAN)
+    argv = ["build", "--sources", str(sources), "--plan", str(plan)]
+    assert main(argv) == 0
+    target = data_root / "working" / "gamma-book.pdf"
+    sidecar = data_root / "working" / "gamma-book.source.sha256"
+    before = (target.read_bytes(), sidecar.read_text())
+
+    src = sources / "Gamma Book.pdf"
+    altered = sources / "altered.pdf"
+    with pymupdf.open(src) as doc:
+        doc[0].draw_rect(pymupdf.Rect(10, 10, 40, 40), color=None, fill=(1, 0, 0))
+        doc.save(altered)
+    os.replace(altered, src)
+
+    assert main(argv) == 2
+    assert (target.read_bytes(), sidecar.read_text()) == before
+
+
+def test_cli_refuses_when_sidecar_missing(tmp_path, data_root):
+    sources = make_sources(tmp_path)
+    plan = tmp_path / "plan.json"
+    plan.write_text(CLEAN_PLAN)
+    argv = ["build", "--sources", str(sources), "--plan", str(plan)]
+    assert main(argv) == 0
+    target = data_root / "working" / "gamma-book.pdf"
+    sidecar = data_root / "working" / "gamma-book.source.sha256"
+    before = target.read_bytes()
+
+    sidecar.unlink()
+
+    assert main(argv) == 2
+    assert target.read_bytes() == before
+    assert not sidecar.exists()
 
 
 def test_cli_build_returns_1_when_gate_fails(tmp_path, data_root):

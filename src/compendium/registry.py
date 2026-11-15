@@ -158,6 +158,9 @@ def register(sources: list[Path], work_dir: Path) -> list[SourceRecord]:
             else:
                 os.replace(staged, target)
                 os.chmod(target, WORKING_MODE)
+            # The record must describe the file actually at working_path, which
+            # is the reused copy (not this pass's staging) on a rerun.
+            record.sha256_working = sha256_file(target)
             record.page_count = _page_count(target)
             records.append(record)
     if overreach_pages:
