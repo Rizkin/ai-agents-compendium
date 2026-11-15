@@ -100,6 +100,12 @@ class _OneTickDriver:
     def tick(self):
         self.stopped = True
 
+    def start_observing(self):
+        pass
+
+    def finish(self, reason):
+        pass
+
 
 def test_cli_start_clears_stale_stop_flag(tmp_path, monkeypatch):
     (tmp_path / "lanes").mkdir()

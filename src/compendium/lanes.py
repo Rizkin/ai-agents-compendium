@@ -12,9 +12,10 @@ import subprocess
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+from compendium import forge_obs
 from compendium.config import gate_file_status, read_gate
 
 
@@ -116,6 +117,7 @@ class LaneDriver:
         nvm_bin: str | None = None,
         status_interval_s: float = 300.0,
         builder_alive=None,
+        observer=None,
     ):
         self.tasks_dir = Path(tasks_dir)
         self.vault_dir = Path(vault_dir)
@@ -141,6 +143,53 @@ class LaneDriver:
         self.recovered: set[str] = set()
         self.pending_escalations: dict[str, _PendingEscalation] = {}
         self.escalation_failures: dict[str, int] = {}
+        self.observer = observer or forge_obs.NullObserver()
+
+    def _obs(self, name: str, *args, default=None):
+        """Call the observer; whatever it does, the driver carries on."""
+        try:
+            return getattr(self.observer, name)(*args)
+        except Exception:  # noqa: BLE001 - an observer must never stop the driver
+            return default
+
+    def start_observing(self) -> None:
+        self._obs("driver_start")
+        self._obs("reap")
+
+    def finish(self, reason: str) -> None:
+        """The driver is exiting: leave a status note that says so, and close the driver span."""
+        lines = [ln for ln in self.snapshot_lines(running=False) if not re.match(r"lane\d+: ", ln)]
+        lines[0] = f"lanes busy: 0/{self.max_lanes}"
+        stamp = datetime.fromtimestamp(self.clock.now(), tz=UTC).strftime("%Y-%m-%d %H:%M:%SZ")
+        lines.insert(1, f"driver: exited {stamp} ({reason})")
+        status_dir = self.vault_dir / "lanes"
+        status_dir.mkdir(parents=True, exist_ok=True)
+        (status_dir / STATUS_FILE).write_text("\n".join(lines) + "\n")
+        self._obs("driver_end", reason)
+
+    def _waiting(self) -> dict[str, str]:
+        """Why each todo Task is not running: needs_user, paused, blocker or slot."""
+        running = {lane.task.id for lane in self.lanes.values()}
+        paused = self.stopped or (self.paused_until is not None and self.clock.now() < self.paused_until)
+        tasks = {t.id: t for t in load_tasks(self.tasks_dir)}
+        waiting: dict[str, str] = {}
+        for task in tasks.values():
+            if task.status != "todo" or task.id in running:
+                continue
+            if task.needs_user:
+                waiting[task.id] = "needs_user"
+            elif paused:
+                waiting[task.id] = "paused"
+            elif any(dep not in tasks or tasks[dep].status != "done" for dep in task.blocked_by) or (
+                task.data_gate and any(not tasks[d].data_gate or read_gate(d).status != "PASS" for d in task.blocked_by if d in tasks)
+            ):
+                waiting[task.id] = "blocker"
+            else:
+                waiting[task.id] = "slot"
+        for task in self.pending_relaunches:
+            if task.id not in running:
+                waiting.setdefault(task.id, "paused" if paused else "slot")
+        return waiting
 
     def lane_dir(self, n: int) -> Path:
         return self.lanes_root / f"{self.repo_name}-lane{n}"
@@ -191,6 +240,9 @@ class LaneDriver:
                     continue
                 self._launch(task)
         self._write_status_if_due()
+        if self.observer.enabled:
+            self._obs("sync_waits", self._waiting())
+        self._obs("tick", self.clock.now())
 
     def _recover_stranded(self, active_ids: set[str]) -> None:
         for task in load_tasks(self.tasks_dir):
@@ -231,7 +283,7 @@ class LaneDriver:
         if (self.vault_dir / "lanes" / STOP_FLAG).exists():
             self.stopped = True
 
-    def snapshot_lines(self) -> list[str]:
+    def snapshot_lines(self, running: bool = True) -> list[str]:
         lines = [f"lanes busy: {len(self.lanes)}/{self.max_concurrent()}"]
         if self.stopped:
             lines.append("stopped: draining")
@@ -254,6 +306,8 @@ class LaneDriver:
         if needs:
             lines.append("## Needs you")
             lines += needs
+        if running:
+            lines += self._obs("running_block", default=[]) or []
         return lines
 
     def _write_status_if_due(self) -> None:
@@ -295,7 +349,7 @@ class LaneDriver:
             env,
             self.task_timeout_s,
         )
-        self.lanes[n] = _LaneRun(task, future)
+        self.lanes[n] = _LaneRun(task, future, self._obs("lane_start", n, task))
 
     def child_env(self) -> dict:
         env = {}
@@ -319,41 +373,47 @@ class LaneDriver:
             if not lane.future.done():
                 continue
             del self.lanes[n]
-            self._handle_result(lane.task, lane.wait())
+            outcome = self._handle_result(lane.task, lane.wait())
+            self._obs("lane_end", lane.span, outcome)
+            self._obs("reap")
 
-    def _handle_result(self, task: Task, result: RunResult) -> None:
+    def _handle_result(self, task: Task, result: RunResult) -> str:
+        """Handle a finished lane. Returns how it ended: done, relaunched, escalated, hard, stopped or infra."""
         fresh = parse_task_note(task.path)
         if fresh.needs_user:
-            return
+            return "hard"
         combined = result.stdout + "\n" + result.stderr
         if result.returncode != 0 and USAGE_LIMIT_RE.search(combined):
             reset = parse_reset_time(combined, self.clock.now())
             if reset is not None:
                 self.paused_until = reset
                 self.usage_limit_hit = True
-                return
+                self._obs("quota", task.id)
+                return "infra"
         if result.returncode == 0 and not result.timed_out:
             if fresh.status == "todo":
-                self._exit_before_start(task, fresh, result)
-            elif fresh.status == "doing":
-                self._exit_safety_net(task, fresh, result)
-            return
+                return self._exit_before_start(task, fresh, result)
+            if fresh.status == "doing":
+                return self._exit_safety_net(task, fresh, result)
+            return "done" if fresh.status == "done" else "stopped"
         issue = "timed out" if result.timed_out else "lane failed"
         session_log = (result.stdout + "\n" + result.stderr).strip()[-4000:]
         self._escalate(task, issue, f"Session log (tail):\n{session_log}", lane_rc=result.returncode)
+        return "hard" if parse_task_note(task.path).needs_user else "escalated"
 
-    def _exit_before_start(self, task: Task, fresh: Task, result: RunResult) -> None:
+    def _exit_before_start(self, task: Task, fresh: Task, result: RunResult) -> str:
         """rc 0 with the note still todo: the lane never began the Task.
 
         Counts against the same lane_relaunches budget as a mid-Task exit. The ready loop
         relaunches a todo note on its own, so nothing is queued here."""
         if self.builder_alive(fresh):
             self.stalled[task.id] = f"{task.id}: exited without status change"
-            return
+            return "stopped"
         if fresh.relaunches >= MAX_LANE_RELAUNCHES:
             self._hard_block_lane_exit(task, fresh, result, "before the Task starts")
-            return
+            return "hard"
         _update_note(fresh, fresh.status, relaunches=fresh.relaunches + 1)
+        return "relaunched"
 
     def _hard_block_lane_exit(
         self, task: Task, fresh: Task, result: RunResult, when: str
@@ -372,14 +432,15 @@ class LaneDriver:
             reason=f"{issue} after {MAX_LANE_RELAUNCHES} relaunches",
         )
 
-    def _exit_safety_net(self, task: Task, fresh: Task, result: RunResult) -> None:
+    def _exit_safety_net(self, task: Task, fresh: Task, result: RunResult) -> str:
         if self.builder_alive(fresh):
-            return
+            return "stopped"
         if fresh.relaunches >= MAX_LANE_RELAUNCHES:
             self._hard_block_lane_exit(task, fresh, result, "mid-Task")
-            return
+            return "hard"
         _update_note(fresh, fresh.status, relaunches=fresh.relaunches + 1)
         self.pending_relaunches.append(fresh)
+        return "relaunched"
 
     def check_gates(self) -> list[str]:
         """Reopen done Tasks whose gate file exists and reports FAIL."""
@@ -438,12 +499,14 @@ class LaneDriver:
         except OSError as exc:
             reply = RunResult(returncode=127, stderr=f"escalation failed: {exc}")
         if reply.returncode != 0:
+            self._obs("escalation", task.id, reply.returncode, reply.stderr + "\n" + reply.stdout, None)
             self._escalation_call_failed(
                 task, issue, evidence, lane_rc, reply, counted.escalations
             )
             return None
         self.escalation_failures.pop(task.id, None)
         decision = parse_decision(reply.stdout)
+        self._obs("escalation", task.id, 0, reply.stderr, decision)
         counted = parse_task_note(task.path)
         effect = apply_decision(counted, decision)
         self._write_escalation(
@@ -722,6 +785,7 @@ def apply_decision(task: Task, decision: str | None) -> str:
 class _LaneRun:
     task: Task
     future: object
+    span: object = None
 
     def wait(self) -> RunResult:
         try:
@@ -945,6 +1009,10 @@ def acquire_start_lock(vault_dir: Path, lanes_root: Path) -> Path | None:
     return None if replaced else path
 
 
+def make_observer(forge_bin, run):
+    return forge_obs.from_forge(forge_bin, "ai-agents-compendium", run)
+
+
 def main(argv: list[str] | None = None) -> int:
     import argparse
     import sys
@@ -958,6 +1026,7 @@ def main(argv: list[str] | None = None) -> int:
         p.add_argument("--vault", default=None)
         p.add_argument("--lanes-root")
         p.add_argument("--nvm-bin", default=None)
+        p.add_argument("--forge-bin", default=None)
     sub.add_parser("stop").add_argument("--vault", default=None)
     sub.add_parser("status").add_argument("--vault", default=None)
 
@@ -1000,6 +1069,11 @@ def main(argv: list[str] | None = None) -> int:
         if stale_flag.exists():
             stale_flag.unlink()
 
+    observer = None
+    if args.command == "start":
+        forge_bin = args.forge_bin or os.environ.get("FORGE_BIN") or str(Path.home() / ".claude/skills/forge/bin")
+        run = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+        observer = make_observer(forge_bin, run)
     driver = LaneDriver(
         tasks_dir=tasks_dir,
         vault_dir=vault,
@@ -1007,6 +1081,7 @@ def main(argv: list[str] | None = None) -> int:
         runner=SubprocessRunner(),
         clock=RealClock(),
         nvm_bin=args.nvm_bin or discover_nvm_bin(),
+        observer=observer,
     )
 
     if args.command == "check-gates":
@@ -1014,11 +1089,21 @@ def main(argv: list[str] | None = None) -> int:
             print(f"reopened: {task_id}")
         return 0
 
-    while True:
-        driver.tick()
-        if driver.stopped and not driver.lanes:
-            return 0
-        driver.clock.sleep(30)
+    signal.signal(signal.SIGTERM, lambda *_: (_ for _ in ()).throw(KeyboardInterrupt()))
+    driver.start_observing()
+    reason = "error"
+    try:
+        while True:
+            driver.tick()
+            if driver.stopped and not driver.lanes:
+                reason = "drained"
+                return 0
+            driver.clock.sleep(30)
+    except KeyboardInterrupt:
+        reason = "stopped"
+        raise
+    finally:
+        driver.finish(reason)
 
 
 if __name__ == "__main__":
