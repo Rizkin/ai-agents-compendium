@@ -1,0 +1,18 @@
+# Pool settings for the C-13 pipeline runner. This file is owned by C-13;
+# routes.toml is not changed. Per-route limits are UNRESOLVED until the
+# proof run, so the defaults are conservative.
+worker_routes = ["glm", "haiku"]
+
+[pool]
+workers = 16
+
+[defaults]
+max_concurrency = 2
+tokens_per_second = 0.25
+bucket_capacity = 1
+timeout_s = 600.0
+quota_pause_default_s = 900.0
+
+[escalation]
+route = "opus"
+job_type = "escalation"

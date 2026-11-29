@@ -26,6 +26,14 @@ Theme and block terms used by the C-40 renderer (`compendium.render`).
 - **accent**: the palette token a template draws its border and label with: supporting for `ORIGINAL` and `DATED`, violet for `ADDED` and `DELTA` (mechanisms), cyan for `CURRENT STATE` and `WEB SUPPLEMENT` (navigation), coral for `PARTIAL`, `UNVERIFIED` and `UNRESOLVED` (errors and blockers).
 - **meta line**: the supporting-coloured line under a block body that carries its required fields: `book, page` for `ORIGINAL`, URL and date for `CURRENT STATE`, each URL for `WEB SUPPLEMENT`.
 
+Pipeline terms used by the C-13 runner (`compendium.run`, `compendium.status`).
+
+- **job key**: the sha256 of (job type, prompt version, inputs in a stable serialized form); the same job always gets the same key, so a re-run skips what is already done.
+- **job state**: the one field every job row carries: `queued`, `running`, `done`, `retry`, `escalated`, or `unresolved`; not several booleans, so a job is in exactly one state at a time.
+- **token bucket**: the per-route rate limit; each route call spends a slot, tokens refill at a fixed rate, and a small burst capacity is allowed before calls must wait their spacing.
+- **quota signature**: the text pattern in a route reply that says the subscription quota ran out (with a reset time); the runner treats it as backoff, never as a bad answer.
+- **UNRESOLVED**: the terminal state of a job no route and no escalation decision could fix; UNRESOLVED jobs are kept, counted and listed, never dropped or retried forever.
+
 Prompt and validation terms used by C-14 (compendium.prompts, compendium.validators).
 
 - **job**: one unit of prompt work, such as building a card, triaging URLs or writing a quiz; each job has its own output schema, semantic validator and prompt template.

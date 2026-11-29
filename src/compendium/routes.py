@@ -32,7 +32,10 @@ KEY_TYPES = {
     "reset_pattern": str,
     "available": bool,
     "notes": str,
+    "prompt_file_flag": str,
 }
+
+OPTIONAL_KEYS = frozenset({"prompt_file_flag"})
 
 
 class RouteSchemaError(ValueError):
@@ -54,6 +57,7 @@ class Route:
     reset_re: re.Pattern
     available: bool
     notes: str
+    prompt_file_flag: str = ""
 
 
 BASE_ENV_KEYS = frozenset({"PATH", "HOME", "TERM", "LANG", "USER", "COMPENDIUM_DATA"})
@@ -81,7 +85,7 @@ def load_routes(path) -> dict[str, Route]:
 def _parse_route(key: str, table: dict) -> Route:
     if key not in KNOWN_ROUTES:
         raise RouteSchemaError(f"unknown route: {key}")
-    missing = sorted(set(KEY_TYPES) - set(table))
+    missing = sorted(set(KEY_TYPES) - set(table) - OPTIONAL_KEYS)
     if missing:
         raise RouteSchemaError(f"{key}: missing keys: {missing}")
     unknown = sorted(set(table) - set(KEY_TYPES))
@@ -90,6 +94,8 @@ def _parse_route(key: str, table: dict) -> Route:
     if table["name"] != key:
         raise RouteSchemaError(f"{key}: name mismatch: {table['name']!r}")
     for field, kind in KEY_TYPES.items():
+        if field not in table:
+            continue
         if not isinstance(table[field], kind):
             raise RouteSchemaError(f"{key}: {field} must be {kind.__name__}")
     if not table["argv"] or not all(isinstance(part, str) for part in table["argv"]):
@@ -115,6 +121,7 @@ def _parse_route(key: str, table: dict) -> Route:
         reset_re=reset_re,
         available=table["available"],
         notes=table["notes"],
+        prompt_file_flag=table.get("prompt_file_flag", ""),
     )
 
 
